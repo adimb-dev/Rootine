@@ -1,0 +1,139 @@
+---
+- name: Install git
+  ansible.builtin.apt:
+    name: git
+    state: present
+  when: apps | selectattr('git_repo', 'defined') | list | length > 0
+
+- name: Create app directory
+  ansible.builtin.file:
+    path: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}"
+    state: directory
+    owner: "{{ apps_deploy_user }}"
+    group: "{{ apps_deploy_user }}"
+    mode: '0755'
+  loop: "{{ apps }}"
+
+- name: Create Docker network per environment
+  community.docker.docker_network:
+    name: "{{ apps_network_prefix }}_{{ item }}"
+    state: present
+  loop: "{{ apps | map(attribute='environment') | unique }}"
+
+- name: Clone or update git repository
+  ansible.builtin.git:
+    repo: "{{ item.git_repo }}"
+    dest: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}/repo"
+    version: "{{ item.git_branch | default('main') }}"
+    accept_hostkey: true
+    force: false
+  loop: "{{ apps }}"
+  when: item.git_repo is defined
+  register: git_clone_result
+  become_user: "{{ apps_deploy_user }}"
+
+- name: Build Docker image from source
+  community.docker.docker_image:
+    name: "{{ item.item.image | default(item.item.name + ':latest') }}"
+    build:
+      path: "{{ apps_base_dir }}/{{ item.item.environment }}/{{ item.item.name }}/repo/{{ item.item.dockerfile_path | default('.') }}"
+      dockerfile: "{{ item.item.dockerfile_name | default('Dockerfile') }}"
+    source: build
+    force_source: "{{ item.changed }}"
+  loop: "{{ git_clone_result.results | default([]) }}"
+  when: item.item.git_repo is defined
+  become_user: "{{ apps_deploy_user }}"
+
+- name: Deploy docker-compose for app
+  # Falls back to the generic template; drop a docker-compose.yml.j2 in vars/apps/<name>/ for an
+  # app whose stack differs. Kept out of roles/ on purpose: vars/ is gitignored like
+  # vars/apps.yml, so an app-specific stack never ends up committed to this public repo's
+  # generic role (same pattern as roles/ci_deploy/tasks/stack.yml).
+  ansible.builtin.template:
+    src: "{{ lookup('first_found', [playbook_dir + '/../vars/apps/' + item.name + '/docker-compose.yml.j2', role_path + '/templates/docker-compose.yml.j2'], errors='ignore') }}"
+    dest: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}/docker-compose.yml"
+    owner: "{{ apps_deploy_user }}"
+    group: "{{ apps_deploy_user }}"
+    mode: '0644'
+  vars:
+    app: "{{ item }}"
+  loop: "{{ apps }}"
+
+- name: Deploy app with docker compose
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}"
+    state: "{{ 'present' if item.state | default('started') == 'started' else item.state | default('present') }}"
+  vars:
+    app: "{{ item }}"
+  loop: "{{ apps }}"
+  become_user: "{{ apps_deploy_user }}"
+
+# --- Force update (--tags update [-e target_app=<name>]) ---
+
+- name: Force pull latest image
+  community.docker.docker_image:
+    name: "{{ item.image }}"
+    source: pull
+    force_source: true
+  loop: "{{ apps }}"
+  when:
+    - item.git_repo is not defined
+    - item.image is defined
+    - target_app is not defined or item.name == target_app
+  tags: [never, update]
+
+- name: Force update git repository
+  ansible.builtin.git:
+    repo: "{{ item.git_repo }}"
+    dest: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}/repo"
+    version: "{{ item.git_branch | default('main') }}"
+    accept_hostkey: true
+    force: true
+  loop: "{{ apps }}"
+  when:
+    - item.git_repo is defined
+    - target_app is not defined or item.name == target_app
+  register: git_force_update_result
+  become_user: "{{ apps_deploy_user }}"
+  tags: [never, update]
+
+- name: Force rebuild Docker image from source
+  community.docker.docker_image:
+    name: "{{ item.item.image | default(item.item.name + ':latest') }}"
+    build:
+      path: "{{ apps_base_dir }}/{{ item.item.environment }}/{{ item.item.name }}/repo/{{ item.item.dockerfile_path | default('.') }}"
+      dockerfile: "{{ item.item.dockerfile_name | default('Dockerfile') }}"
+    source: build
+    force_source: true
+  loop: "{{ git_force_update_result.results | default([]) }}"
+  when: item.item.git_repo is defined
+  become_user: "{{ apps_deploy_user }}"
+  tags: [never, update]
+
+- name: Recreate container after update
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}"
+    state: present
+    recreate: always
+  loop: "{{ apps }}"
+  when: target_app is not defined or item.name == target_app
+  become_user: "{{ apps_deploy_user }}"
+  tags: [never, update]
+
+- name: Stop app
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}"
+    state: stopped
+  loop: "{{ apps }}"
+  when: target_app is not defined or item.name == target_app
+  become_user: "{{ apps_deploy_user }}"
+  tags: [never, stop]
+
+- name: Restart app
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_base_dir }}/{{ item.environment }}/{{ item.name }}"
+    state: restarted
+  loop: "{{ apps }}"
+  when: target_app is not defined or item.name == target_app
+  become_user: "{{ apps_deploy_user }}"
+  tags: [never, restart]

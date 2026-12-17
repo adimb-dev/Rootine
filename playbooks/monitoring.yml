@@ -1,0 +1,77 @@
+---
+# Monitoring stack management — update containers and redeploy configuration.
+#
+# Usage:
+#   Full redeploy:
+#     ansible-playbook -i inventory/ playbooks/monitoring.yml
+#
+#   Redeploy config only (no container restart):
+#     ansible-playbook -i inventory/ playbooks/monitoring.yml --tags config
+#
+#   Update container images:
+#     ansible-playbook -i inventory/ playbooks/monitoring.yml --tags update
+- name: Manage monitoring stack
+  hosts: all
+  vars_files:
+    - ../vars/monitoring.yml
+    - ../vars/apps.yml
+  tasks:
+    - name: Check for optional vars/ci_deploy.yml on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      delegate_to: localhost
+      become: false
+      register: _ci_deploy_vars_file
+
+    - name: Load vars/ci_deploy.yml if this VPS runs ci_deploy pipelines
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      when: _ci_deploy_vars_file.stat.exists
+
+    - name: Redeploy monitoring configuration
+      ansible.builtin.include_role:
+        name: monitoring
+      tags: [config, update]
+
+    - name: Pull latest monitoring images
+      community.docker.docker_image:
+        name: "{{ item }}"
+        source: pull
+        force_source: true
+      loop:
+        - "prom/prometheus:{{ monitoring_prometheus_version }}"
+        - "grafana/grafana:{{ monitoring_grafana_version }}"
+        - "grafana/loki:{{ monitoring_loki_version }}"
+        - "grafana/promtail:{{ monitoring_promtail_version }}"
+        - "prom/node-exporter:{{ monitoring_node_exporter_version }}"
+        - "ghcr.io/google/cadvisor:{{ monitoring_cadvisor_version }}"
+      become: true
+      tags: [never, update]
+
+    - name: Restart monitoring containers after image update
+      community.docker.docker_compose_v2:
+        project_src: "{{ monitoring_dir }}"
+        state: present
+        recreate: always
+      become: true
+      tags: [never, update]
+
+- name: Monitoring summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/monitoring.yml
+  tasks:
+    - name: Monitoring summary
+      ansible.builtin.debug:
+        msg:
+          - "──────────────────────────────────────────────────"
+          - " MONITORING — Quick reference:"
+          - "──────────────────────────────────────────────────"
+          - ""
+          - "  Redeploy config:  ansible-playbook -i inventory/ playbooks/monitoring.yml"
+          - "  Update images:    ... --tags update"
+          - ""
+          - "  Grafana: https://{{ monitoring_grafana_subdomain }}.{{ domain }}"
+          - "──────────────────────────────────────────────────"
+      run_once: true

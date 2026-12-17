@@ -1,0 +1,17 @@
+---
+# packagecloud.io can lag behind brand-new Debian/Ubuntu releases — override if the autodetected
+# codename below has no published repo yet (see https://packagecloud.io/crowdsec/crowdsec).
+crowdsec_apt_os: "{{ ansible_facts.distribution | lower }}"
+crowdsec_apt_dist: "{{ ansible_facts.distribution_release }}"
+
+crowdsec_dir: /opt/services/crowdsec
+crowdsec_version: v1.6.2
+crowdsec_collections:
+  - crowdsecurity/linux
+  - crowdsecurity/sshd
+  - crowdsecurity/traefik
+  - crowdsecurity/appsec-virtual-patching
+  - crowdsecurity/appsec-generic-rules
+
+# crowdsec_traefik_bouncer_key_path is defined in inventory/group_vars/all/vars.yml — shared
+# with roles/traefik (the reader), not a role default here, so the two can never drift apart.

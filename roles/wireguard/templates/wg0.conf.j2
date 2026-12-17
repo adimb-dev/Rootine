@@ -1,0 +1,16 @@
+[Interface]
+Address = {{ wireguard_server_address }}
+ListenPort = {{ wireguard_port }}
+PrivateKey = {{ wg_privatekey_slurp.content | b64decode | trim }}
+MTU = {{ wireguard_mtu | default(1420) }}
+
+{% for peer in wireguard_peers %}
+[Peer]
+# {{ peer.name }}
+PublicKey = {{ peer.public_key }}
+{% if peer.psk is defined %}
+PresharedKey = {{ peer.psk }}
+{% endif %}
+AllowedIPs = {{ peer.allowed_ip }}
+
+{% endfor %}

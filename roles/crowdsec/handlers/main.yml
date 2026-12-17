@@ -1,0 +1,26 @@
+---
+- name: Restart crowdsec
+  community.docker.docker_compose_v2:
+    project_src: "{{ crowdsec_dir }}"
+    services:
+      - crowdsec
+    state: restarted
+
+- name: Wait for CrowdSec API before restarting the bouncer
+  listen: Restart crowdsec-firewall-bouncer
+  ansible.builtin.command: docker exec crowdsec cscli lapi status
+  register: _crowdsec_lapi_status
+  until: _crowdsec_lapi_status.rc == 0
+  retries: 15
+  delay: 2
+  changed_when: false
+  check_mode: false
+
+- name: Restart crowdsec-firewall-bouncer
+  ansible.builtin.systemd:
+    name: crowdsec-firewall-bouncer
+    state: restarted
+  register: _crowdsec_bouncer_restart
+  until: _crowdsec_bouncer_restart is not failed
+  retries: 5
+  delay: 3

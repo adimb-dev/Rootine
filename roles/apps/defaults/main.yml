@@ -1,0 +1,5 @@
+---
+apps_base_dir: /opt/services
+apps_network_prefix: net
+subdomain_prefix: true
+apps_deploy_user: deploy

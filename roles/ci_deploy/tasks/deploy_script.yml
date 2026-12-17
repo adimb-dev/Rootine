@@ -1,0 +1,38 @@
+---
+- name: Create deploy script directory
+  ansible.builtin.file:
+    path: "{{ ci_deploy_deploy_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy script per site — the only commands the CI is allowed to run
+  # 0700: the script embeds that site's GHCR token. Only root ever runs it (via sudo).
+  ansible.builtin.template:
+    src: deploy.sh.j2
+    dest: "{{ ci_deploy_deploy_dir }}/deploy-{{ item.name }}.sh"
+    owner: root
+    group: root
+    mode: "0700"
+  vars:
+    site: "{{ item }}"
+  loop: "{{ ci_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Sudoers — each account can only run its own site and environment
+  ansible.builtin.template:
+    src: sudoers-ci-deploy.j2
+    dest: /etc/sudoers.d/ci-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: Log rotation
+  ansible.builtin.template:
+    src: logrotate-ci-deploy.j2
+    dest: /etc/logrotate.d/ci-deploy
+    mode: "0644"

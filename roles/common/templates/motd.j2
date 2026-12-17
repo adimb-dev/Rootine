@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+
+RESET='\033[0m'; BOLD='\033[1m'; DIM='\033[2m'
+CYAN='\033[36m'; WHITE='\033[37m'; BLUE='\033[34m'
+
+bar() {
+  local pct=$1 width=20
+  local filled=$((pct * width / 100))
+  local b='' e=''
+  for ((i = 0; i < filled; i++)); do b+='█'; done
+  for ((i = 0; i < width - filled; i++)); do e+='░'; done
+  printf '[%s%s]' "$b" "$e"
+}
+
+FQDN=$(hostname -f 2>/dev/null)
+SHORT=$(hostname -s)
+OS=$(. /etc/os-release && echo "$PRETTY_NAME")
+KERNEL=$(uname -r)
+ARCH=$(uname -m)
+UPTIME=$(uptime -p | sed 's/up //')
+LOAD=$(awk '{print $1"  "$2"  "$3}' /proc/loadavg)
+
+MEM_TOTAL=$(free -m | awk '/^Mem:/{print $2}')
+MEM_USED=$(free -m | awk '/^Mem:/{print $3}')
+MEM_PCT=$((MEM_USED * 100 / MEM_TOTAL))
+MEM_TOTAL_H=$(free -h | awk '/^Mem:/{print $2}')
+
+DISK_PCT=$(df / | awk 'NR==2{gsub(/%/, "", $5); print $5}')
+DISK_USED=$(df -h / | awk 'NR==2{print $3}')
+DISK_TOTAL=$(df -h / | awk 'NR==2{print $2}')
+
+UPDATES=$(apt-get -s upgrade 2>/dev/null | grep -E '^Inst' | wc -l | tr -d ' ')
+PUBLIC_IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
+
+figlet -f slant "{{ motd_title }}"
+echo -e "  ${CYAN}${BOLD}${FQDN}${RESET}"
+echo ""
+echo -e "  ${DIM}${OS} · ${ARCH} · ${KERNEL}${RESET}"
+echo ""
+printf "  ${DIM}%-10s${RESET}%s\n"   "ip"      "$PUBLIC_IP"
+printf "  ${DIM}%-10s${RESET}%s\n"   "uptime"  "$UPTIME"
+printf "  ${DIM}%-10s${RESET}%s\n"   "load"    "$LOAD"
+printf "  ${DIM}%-10s${RESET}$(bar "$MEM_PCT")  %3s%%  %s / %s\n" \
+  "memory" "$MEM_PCT" "${MEM_USED}M" "$MEM_TOTAL_H"
+printf "  ${DIM}%-10s${RESET}$(bar "$DISK_PCT")  %3s%%  %s / %s\n" \
+  "disk" "$DISK_PCT" "$DISK_USED" "$DISK_TOTAL"
+printf "  ${DIM}%-10s${RESET}%s pending\n" "updates" "$UPDATES"
+printf "  ${DIM}%-10s${RESET}%s\n"        "contact" "{{ acme_email }}"
+echo ""

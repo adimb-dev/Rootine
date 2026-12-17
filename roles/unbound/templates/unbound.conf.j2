@@ -1,0 +1,59 @@
+server:
+    username: "unbound"
+    chroot: ""
+    interface: {{ unbound_listen_ip }}
+    port: 53
+    access-control: {{ wireguard_subnet }} allow
+
+    # Privacy
+    hide-identity: yes
+    hide-version: yes
+    qname-minimisation: yes
+    deny-any: yes
+
+    # Hardening
+    harden-glue: yes
+    harden-dnssec-stripped: yes
+    harden-below-nxdomain: yes
+    harden-algo-downgrade: yes
+    use-caps-for-id: yes
+    unwanted-reply-threshold: 10000
+
+    # Performance
+    prefetch: yes
+    prefetch-key: yes
+    rrset-roundrobin: yes
+    minimal-responses: yes
+
+    do-ip4: yes
+    do-udp: yes
+    do-tcp: yes
+
+{% set private_apps = apps | default([]) | selectattr('private', 'defined') | selectattr('private') | list %}
+{% if private_apps %}
+    # Private app DNS entries — accessible only via VPN
+{% for app in private_apps %}
+    local-data: "{{ app.name }}.{{ internal_subdomain }}.{{ domain }}. A {{ unbound_listen_ip }}"
+{% endfor %}
+
+{% endif %}
+{% set private_ci_sites = ci_deploy_sites | default([]) | subelements('envs') | selectattr('1.private', 'defined') | selectattr('1.private') | list %}
+{% if private_ci_sites %}
+    # Private ci_deploy app DNS entries — accessible only via VPN
+{% for site, env in private_ci_sites %}
+    local-data: "{{ env.host }}. A {{ unbound_listen_ip }}"
+{% endfor %}
+
+{% endif %}
+{% if monitoring_private | default(true) %}
+    # Monitoring service DNS entries
+    local-data: "{{ monitoring_grafana_subdomain | default('grafana') }}.{{ internal_subdomain }}.{{ domain }}. A {{ unbound_listen_ip }}"
+    local-data: "{{ monitoring_alertmanager_subdomain | default('alertmanager') }}.{{ internal_subdomain }}.{{ domain }}. A {{ unbound_listen_ip }}"
+
+{% endif %}
+forward-zone:
+    name: "."
+    forward-tls-upstream: yes
+{% for dns in unbound_upstream_dns %}
+    forward-addr: {{ dns }}@853
+{% endfor %}

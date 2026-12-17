@@ -1,0 +1,65 @@
+---
+- name: Wait for NTP sync
+  ansible.builtin.command: timedatectl show --property=NTPSynchronized --value
+  register: ntp_sync
+  until: ntp_sync.stdout == "yes"
+  retries: 20
+  delay: 3
+  changed_when: false
+  check_mode: false
+
+- name: Update apt cache and upgrade packages
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: dist
+    cache_valid_time: 3600
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ base_packages + extra_packages }}"
+    state: present
+
+- name: Set hostname
+  ansible.builtin.hostname:
+    name: "{{ hostname }}"
+
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Remove landscape-common
+  ansible.builtin.apt:
+    name: landscape-common
+    state: absent
+
+- name: Find all Ubuntu MOTD scripts
+  ansible.builtin.find:
+    paths: /etc/update-motd.d
+    file_type: file
+    excludes: "99-custom"
+  register: motd_scripts
+
+- name: Disable all Ubuntu MOTD scripts
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    mode: "0644"
+  loop: "{{ motd_scripts.files }}"
+
+- name: Remove static /etc/motd
+  ansible.builtin.file:
+    path: /etc/motd
+    state: absent
+
+- name: Disable ubuntu-pro ESM messages in MOTD
+  ansible.builtin.command:
+    cmd: pro config set apt_news=false
+  changed_when: false
+  failed_when: false
+
+- name: Deploy custom MOTD script
+  ansible.builtin.template:
+    src: motd.j2
+    dest: /etc/update-motd.d/99-custom
+    owner: root
+    group: root
+    mode: "0755"

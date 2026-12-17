@@ -1,0 +1,10 @@
+---
+# ssh_port is defined in inventory/group_vars/all/vars.yml
+# Override here only if you need a role-level default
+ssh_port: 22
+
+# Automatic security updates (unattended-upgrades) — security origins only, not full
+# dist-upgrade, so an unattended run can't silently pull in a breaking non-security update.
+unattended_upgrades_enabled: true
+unattended_upgrades_reboot: false
+unattended_upgrades_reboot_time: "04:00"

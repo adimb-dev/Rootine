@@ -1,0 +1,32 @@
+networks:
+  monitoring:
+    external: true
+  {{ traefik_network }}:
+    external: true
+
+services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:{{ crowdsec_version }}
+    container_name: crowdsec
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "{{ timezone }}"
+      COLLECTIONS: "{{ crowdsec_collections | join(' ') }}"
+      DISABLE_ONLINE_API: "false"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - /var/log:/var/log:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - {{ crowdsec_dir }}/acquis.d:/etc/crowdsec/acquis.d
+      - {{ crowdsec_dir }}/data:/var/lib/crowdsec/data
+      - {{ crowdsec_dir }}/config.yaml.local:/etc/crowdsec/config.yaml.local:ro
+    networks:
+      - monitoring
+      - {{ traefik_network }}
+    labels:
+      traefik.enable: "false"

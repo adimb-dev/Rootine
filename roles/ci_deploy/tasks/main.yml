@@ -1,0 +1,25 @@
+---
+- ansible.builtin.import_tasks: users.yml
+  tags: [ci_deploy, ci_deploy_users]
+
+- ansible.builtin.import_tasks: deploy_script.yml
+  tags: [ci_deploy, ci_deploy_script]
+
+- ansible.builtin.import_tasks: ssh.yml
+  tags: [ci_deploy, ci_deploy_ssh]
+
+- ansible.builtin.include_tasks:
+    file: stack.yml
+    apply:
+      tags: [ci_deploy, ci_deploy_stacks]
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    loop_var: target
+    label: "{{ target.0.name }}/{{ target.1.name }}"
+  tags: [ci_deploy, ci_deploy_stacks]
+
+- ansible.builtin.import_tasks: firewall.yml
+  tags: [ci_deploy, ci_deploy_firewall]
+
+- ansible.builtin.import_tasks: github.yml
+  tags: [never, github]

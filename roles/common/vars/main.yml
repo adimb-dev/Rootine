@@ -1,0 +1,13 @@
+---
+# Internal constants — do not override
+# To install additional packages, set extra_packages in inventory/group_vars/all.yml
+base_packages:
+  - curl
+  - vim
+  - git
+  - zsh
+  - htop
+  - unzip
+  - ca-certificates
+  - gnupg
+  - figlet

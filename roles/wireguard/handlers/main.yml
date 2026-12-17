@@ -1,0 +1,11 @@
+---
+- name: Reload wg0
+  # wg syncconf applies peer changes to the live interface without tearing it down — a full
+  # systemd restart (stop then start) drops the interface, which breaks the task's own SSH
+  # connection when the control node manages the VPS over its WireGuard IP, hanging until SSH
+  # times out instead of completing.
+  ansible.builtin.shell:
+    cmd: wg syncconf {{ wireguard_interface }} <(wg-quick strip {{ wireguard_interface }})
+  args:
+    executable: /bin/bash
+  changed_when: true

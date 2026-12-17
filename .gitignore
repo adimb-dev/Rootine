@@ -1,0 +1,64 @@
+# Ansible retry files
+*.retry
+
+# Ansible vault password files
+.vault_pass
+.vault_pass.txt
+vault_password_file
+
+# Sensitive variable files
+*vault*
+!*vault*.example
+
+# Inventory overrides (see examples/ for the generic templates)
+inventory/hosts.yml
+vars/users.yml
+vars/apps.yml
+vars/apps/
+vars/wireguard.yml
+vars/monitoring.yml
+vars/ci_deploy.yml
+vars/ci_deploy/
+inventory/group_vars/all/vars.yml
+inventory/group_vars/all/vault.yml
+inventory/host_vars/
+
+# SSH keys
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# scripts/gen-wireguard-peer.{sh,ps1} output — plaintext WG/SSH secrets
+scripts/result/
+
+# Python
+*.pyc
+*.pyo
+__pycache__/
+.Python
+.venv/
+venv/
+env/
+
+# Ansible collections and roles installed locally
+collections/
+# roles/ is tracked — uncomment below if using galaxy-installed roles
+# roles/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code
+.claude/
+CLAUDE.md
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo

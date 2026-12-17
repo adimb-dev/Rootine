@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role ci_deploy) — do not edit by hand.
+# Only allowed invocation: sudo deploy-{{ site.name }}.sh <{{ site.envs | map(attribute='name') | join('|') }}> <sha256:digest>
+set -euo pipefail
+umask 077
+readonly ROOT="{{ ci_deploy_root }}/{{ site.name }}"
+readonly IMAGE_REPO="{{ site.image }}"
+readonly LOG="{{ ci_deploy_log }}"
+readonly TIMEOUT={{ ci_deploy_healthcheck_timeout }}
+readonly GHCR_USER="{{ site.ghcr_user }}"
+readonly GHCR_TOKEN="{{ site.ghcr_token }}"
+{% raw %}
+log() { printf '%s %s %s\n' "$(date -Is)" "${ENV:-?}" "$*" | tee -a "$LOG" >&2; }
+
+[[ $# -eq 2 ]] || { echo "usage: $0 <env> <digest>" >&2; exit 64; }
+ENV="$1"; DIGEST="$2"
+{% endraw %}
+[[ "$ENV" =~ ^({{ site.envs | map(attribute='name') | join('|') }})$ ]] || { log "refused: invalid environment"; exit 64; }
+{% raw %}
+[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { log "refused: invalid digest"; exit 64; }
+
+cd "$ROOT/$ENV"
+exec 9>".deploy.lock"
+flock -n 9 || { log "refused: a deployment is already running"; exit 75; }
+
+current() { sed -n 's/^IMAGE=.*@//p' .env 2>/dev/null || true; }
+
+release() {   # $1 = digest
+  # Own --config dir: the default (root's shared ~/.docker/config.json) would race with another
+  # site deploying at the same time, each overwriting the other's GHCR credentials mid-pull.
+  mkdir -p "$ROOT/.docker"
+  printf '%s' "$GHCR_TOKEN" | docker --config "$ROOT/.docker" login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+  docker --config "$ROOT/.docker" pull --quiet "$IMAGE_REPO@$1" >/dev/null   # fails here if the image doesn't exist
+  printf 'IMAGE=%s@%s\n' "$IMAGE_REPO" "$1" > .env.tmp && mv .env.tmp .env
+  docker compose up -d --remove-orphans app
+}
+
+healthy() {
+  local cid status i
+  cid="$(docker compose ps -q app)"
+  for ((i = 0; i < TIMEOUT; i += 5)); do
+    status="$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo unknown)"
+    [[ "$status" == healthy ]]   && return 0
+    [[ "$status" == unhealthy ]] && return 1
+    sleep 5
+  done
+  return 1
+}
+
+PREV="$(current)"
+log "starting $DIGEST (current: ${PREV:-none})"
+[[ "$PREV" == "$DIGEST" ]] && { log "already deployed"; exit 0; }
+
+release "$DIGEST"
+if healthy; then
+  [[ -n "$PREV" ]] && echo "$PREV" > .previous
+  log "success $DIGEST"
+  exit 0
+fi
+
+log "healthcheck failed for $DIGEST"
+if [[ -n "$PREV" ]]; then
+  release "$PREV"
+  if healthy; then log "rollback OK to $PREV"; else log "ALERT rollback FAILED to $PREV"; fi
+fi
+exit 1
+{% endraw %}

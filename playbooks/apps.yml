@@ -1,0 +1,53 @@
+---
+# Application management — deploy, update, stop, restart.
+#
+# Usage:
+#   Deploy all apps:
+#     ansible-playbook -i inventory/ playbooks/apps.yml
+#
+#   Deploy one app:
+#     ansible-playbook -i inventory/ playbooks/apps.yml -e target_app=tetris
+#
+#   Update (pull latest + rebuild):
+#     ansible-playbook -i inventory/ playbooks/apps.yml --tags update
+#     ansible-playbook -i inventory/ playbooks/apps.yml --tags update -e target_app=tetris
+#
+#   Stop:
+#     ansible-playbook -i inventory/ playbooks/apps.yml --tags stop -e target_app=tetris
+#
+#   Restart:
+#     ansible-playbook -i inventory/ playbooks/apps.yml --tags restart -e target_app=tetris
+- name: Manage applications
+  hosts: all
+  vars_files:
+    - ../vars/apps.yml
+    - ../vars/monitoring.yml
+  roles:
+    - role: apps
+      tags: apps
+    - role: unbound
+      tags: unbound
+
+- name: Apps summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/apps.yml
+  tasks:
+    - name: Apps summary
+      ansible.builtin.debug:
+        msg:
+          - "──────────────────────────────────────────────────"
+          - " APPS — Quick reference:"
+          - "──────────────────────────────────────────────────"
+          - ""
+          - "  Deploy all:    ansible-playbook -i inventory/ playbooks/apps.yml"
+          - "  Deploy one:    ... -e target_app=<name>"
+          - "  Update:        ... --tags update [-e target_app=<name>]"
+          - "  Stop:          ... --tags stop -e target_app=<name>"
+          - "  Restart:       ... --tags restart -e target_app=<name>"
+          - ""
+          - "  Deployed apps:"
+          - "{{ apps | map(attribute='name') | map('regex_replace', '^', '    • ') | list | join('\n') }}"
+          - "──────────────────────────────────────────────────"
+      run_once: true

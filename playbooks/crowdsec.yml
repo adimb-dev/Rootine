@@ -1,0 +1,13 @@
+---
+# CrowdSec security stack management
+#
+# Usage:
+#   Full deploy:
+#     ansible-playbook -i inventory/ playbooks/crowdsec.yml
+- name: Manage CrowdSec stack
+  hosts: all
+  become: true
+  tasks:
+    - name: Deploy CrowdSec
+      ansible.builtin.include_role:
+        name: crowdsec

@@ -1,0 +1,27 @@
+---
+- name: Ensure the ci_deploy SSH access group exists
+  ansible.builtin.group:
+    name: "{{ ci_deploy_ssh_group }}"
+    state: present
+
+- name: Create deploy accounts (no password, only the SSH access group)
+  ansible.builtin.user:
+    name: "{{ item.1.user }}"
+    system: true
+    create_home: true
+    shell: /bin/sh
+    password: "!"
+    groups: "{{ ci_deploy_ssh_group }}"
+    append: false
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }} -> {{ item.1.user }}"
+
+- name: Safety check — deploy accounts must never be in the docker group
+  ansible.builtin.command: id -nG {{ item.1.user }}
+  register: _ci_deploy_groups
+  changed_when: false
+  failed_when: "'docker' in _ci_deploy_groups.stdout.split()"
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }} -> {{ item.1.user }}"

@@ -1,0 +1,34 @@
+---
+users:
+  # Admin user — full sudo, used for server management and Ansible runs
+  - name: admin
+    state: present
+    groups:
+      - sudo
+      - docker
+    nopasswd_sudo: true        # Full passwordless sudo — admin only
+    generate_ssh_key: true     # Generates ~/.ssh/<ssh_key_name> locally, injects public key
+    ssh_key_name: admin@example.com
+    # shell: /usr/bin/zsh      # Default shell — zsh if omitted
+    # ssh_keys:                # Optional: inject existing keys instead of generating
+    #   - "ssh-ed25519 AAAA... user@machine"
+
+  # Deploy user — CI/CD only, no sudo, Docker access only
+  # If compromised, attacker can only manage containers — cannot touch WireGuard,
+  # SSH config, UFW, or any system-level configuration.
+  - name: deploy
+    state: present
+    groups:
+      - docker
+    nopasswd_sudo: false
+    generate_ssh_key: true
+    ssh_key_name: deploy@example.com
+    # github_deploy_key: true     # Generates a server-side SSH key for pulling private GitHub repos
+    #   github_repos:             # Optional: configure SSH to use this key per repo
+    #     - org/repo
+
+  # To remove a user: set state to absent and run playbooks/users.yml.
+  # The account and its sudoers entry will be deleted from the server.
+  # Once removed, you can delete this entry from the file.
+  - name: olduser
+    state: absent

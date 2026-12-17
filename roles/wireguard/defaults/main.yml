@@ -1,0 +1,5 @@
+---
+wireguard_interface: wg0
+wireguard_port: 51820
+wireguard_server_address: "10.0.0.1/16"
+wireguard_peers: []

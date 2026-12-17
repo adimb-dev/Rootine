@@ -1,0 +1,9 @@
+---
+unbound_dir: /opt/services/unbound
+# Image version no longer used (local build)
+unbound_listen_ip: "10.0.0.1"
+unbound_upstream_dns:
+  - "1.1.1.1"
+  - "1.0.0.1"
+  - "8.8.8.8"
+internal_subdomain: private

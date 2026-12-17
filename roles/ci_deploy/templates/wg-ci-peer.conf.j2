@@ -1,0 +1,10 @@
+[Interface]
+PrivateKey = {{ env.wg_privkey }}
+Address = {{ env.ci_peer_ip }}/32
+
+[Peer]
+PublicKey = {{ _ci_deploy_wg_server_pubkey }}
+PresharedKey = {{ env.wg_psk }}
+Endpoint = {{ ci_deploy_wg_endpoint }}
+AllowedIPs = {{ ci_deploy_vps_vpn_ip }}/32
+PersistentKeepalive = 25

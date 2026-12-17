@@ -1,0 +1,4 @@
+---
+# Override these in inventory/group_vars/all.yml
+extra_packages: []
+motd_title: SRV01

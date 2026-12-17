@@ -1,0 +1,52 @@
+---
+# System maintenance — package updates, config redeployment, reboot.
+#
+# Usage:
+#   Update packages:
+#     ansible-playbook -i inventory/ playbooks/system.yml --tags update
+#
+#   Redeploy hardening config:
+#     ansible-playbook -i inventory/ playbooks/system.yml --tags hardening
+#
+#   Reboot server:
+#     ansible-playbook -i inventory/ playbooks/system.yml --tags reboot
+- name: System maintenance
+  hosts: all
+  vars_files:
+    - ../vars/users.yml
+    - ../vars/wireguard.yml
+  tasks:
+    - name: Update apt cache and upgrade packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+      become: true
+      tags: [update]
+
+    - name: Redeploy hardening configuration
+      ansible.builtin.include_role:
+        name: hardening
+      tags: [hardening]
+
+    - name: Reboot server
+      ansible.builtin.reboot:
+        reboot_timeout: 300
+      become: true
+      tags: [reboot]
+
+- name: System summary
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: System summary
+      ansible.builtin.debug:
+        msg:
+          - "──────────────────────────────────────────────────"
+          - " SYSTEM — Quick reference:"
+          - "──────────────────────────────────────────────────"
+          - ""
+          - "  Update packages:  ... --tags update"
+          - "  Reload hardening: ... --tags hardening"
+          - "  Reboot:           ... --tags reboot"
+          - "──────────────────────────────────────────────────"
+      run_once: true

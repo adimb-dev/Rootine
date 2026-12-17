@@ -1,0 +1,189 @@
+networks:
+  monitoring:
+    external: true
+  {{ traefik_network }}:
+    external: true
+
+services:
+  node-exporter:
+    image: prom/node-exporter:{{ monitoring_node_exporter_version }}
+    container_name: node-exporter
+    restart: unless-stopped
+    pid: host
+    user: "65534:65534"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "{{ timezone }}"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    networks:
+      - monitoring
+    labels:
+      traefik.enable: "false"
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:{{ monitoring_cadvisor_version }}
+    container_name: cadvisor
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: "{{ timezone }}"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    networks:
+      - monitoring
+    labels:
+      traefik.enable: "false"
+
+  loki:
+    image: grafana/loki:{{ monitoring_loki_version }}
+    container_name: loki
+    restart: unless-stopped
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "{{ timezone }}"
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - {{ monitoring_dir }}/loki/config/loki.yml:/etc/loki/loki.yml:ro
+      - {{ monitoring_dir }}/loki/data:/loki
+    networks:
+      - monitoring
+    labels:
+      traefik.enable: "false"
+
+  promtail:
+    image: grafana/promtail:{{ monitoring_promtail_version }}
+    container_name: promtail
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: "{{ timezone }}"
+    command: -config.file=/etc/promtail/promtail.yml
+    volumes:
+      - {{ monitoring_dir }}/promtail/config/promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/log:/var/log:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - {{ monitoring_dir }}/promtail/data:/var/lib/promtail
+    networks:
+      - monitoring
+    labels:
+      traefik.enable: "false"
+
+  prometheus:
+    image: prom/prometheus:{{ monitoring_prometheus_version }}
+    container_name: prometheus
+    restart: unless-stopped
+    user: "65534:65534"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "{{ timezone }}"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time={{ monitoring_prometheus_retention }}'
+      - '--web.enable-lifecycle'
+    volumes:
+      - {{ monitoring_dir }}/prometheus/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - {{ monitoring_dir }}/prometheus/config/rules.yml:/etc/prometheus/rules.yml:ro
+      - {{ monitoring_dir }}/prometheus/data:/prometheus
+    networks:
+      - monitoring
+      - {{ traefik_network }}
+    labels:
+      traefik.enable: "false"
+
+  alertmanager:
+    image: prom/alertmanager:{{ monitoring_alertmanager_version }}
+    container_name: alertmanager
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: "{{ timezone }}"
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=https://{{ monitoring_alertmanager_subdomain }}.{{ internal_subdomain }}.{{ domain }}'
+    volumes:
+      - {{ monitoring_dir }}/alertmanager/config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - {{ monitoring_dir }}/alertmanager/data:/alertmanager
+    networks:
+      - monitoring
+      - {{ traefik_network }}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.alertmanager.rule: "Host(`{{ monitoring_alertmanager_subdomain }}.{{ internal_subdomain }}.{{ domain }}`)"
+      traefik.http.routers.alertmanager.entrypoints: websecure
+      traefik.http.routers.alertmanager.tls: "true"
+{% if traefik_acme_enabled %}
+      traefik.http.routers.alertmanager.tls.certresolver: letsencrypt
+{% endif %}
+      traefik.http.routers.alertmanager.middlewares: admin-only@file
+      traefik.http.services.alertmanager.loadbalancer.server.port: "9093"
+
+  grafana:
+    image: grafana/grafana:{{ monitoring_grafana_version }}
+    container_name: grafana
+    restart: unless-stopped
+    user: "472:472"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "{{ timezone }}"
+      GF_SECURITY_ADMIN_USER: "{{ monitoring_grafana_admin_user }}"
+      GF_SECURITY_ADMIN_PASSWORD: "{{ monitoring_grafana_admin_password }}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: "https://{{ monitoring_grafana_subdomain }}.{{ internal_subdomain + '.' if monitoring_private else '' }}{{ domain }}"
+      GF_SMTP_ENABLED: "{{ 'true' if monitoring_alert_smtp_host else 'false' }}"
+      GF_SMTP_HOST: "{{ monitoring_alert_smtp_host + ':' + monitoring_alert_smtp_port | string if monitoring_alert_smtp_host else '' }}"
+      GF_SMTP_USER: "{{ monitoring_alert_smtp_user }}"
+      GF_SMTP_PASSWORD: "{{ monitoring_alert_smtp_password }}"
+      GF_SMTP_FROM_ADDRESS: "{{ monitoring_alert_email_from }}"
+      GF_ALERTING_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/provisioning/dashboards/custom/home.json"
+    volumes:
+      - {{ monitoring_dir }}/grafana/data:/var/lib/grafana
+      - {{ monitoring_dir }}/grafana/provisioning:/etc/grafana/provisioning
+    networks:
+      - monitoring
+      - {{ traefik_network }}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.grafana.rule: "Host(`{{ monitoring_grafana_subdomain }}.{{ internal_subdomain + '.' if monitoring_private else '' }}{{ domain }}`)"
+      traefik.http.routers.grafana.entrypoints: websecure
+      traefik.http.routers.grafana.tls: "true"
+{% if traefik_acme_enabled %}
+      traefik.http.routers.grafana.tls.certresolver: letsencrypt
+{% endif %}
+      traefik.http.services.grafana.loadbalancer.server.port: "3000"
+{% if monitoring_private %}
+      traefik.http.routers.grafana.middlewares: admin-only@file
+{% endif %}

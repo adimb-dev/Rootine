@@ -1,0 +1,26 @@
+---
+# Optional — pushes the WireGuard/SSH secrets to GitHub so the vault stays the only source of
+# truth, including for rotations. Requires `gh auth login` on the control node beforehand.
+# Run with: ansible-playbook -i inventory/ playbooks/ci_deploy.yml --tags github
+
+- name: Derive the VPS WireGuard public key
+  ansible.builtin.shell:
+    cmd: wg pubkey < /etc/wireguard/privatekey
+  register: _ci_deploy_wg_server_pubkey_cmd
+  changed_when: false
+
+- name: Set the VPS WireGuard public key fact
+  ansible.builtin.set_fact:
+    _ci_deploy_wg_server_pubkey: "{{ _ci_deploy_wg_server_pubkey_cmd.stdout }}"
+
+- name: Read the VPS SSH host key (for known_hosts)
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: _ci_deploy_hostkey
+
+- name: Push secrets and variables per site and environment
+  ansible.builtin.include_tasks: github_env.yml
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    loop_var: target
+    label: "{{ target.0.name }}/{{ target.1.name }}"

@@ -1,0 +1,12 @@
+# Managed by Ansible (role ci_deploy)
+Match User {{ ci_deploy_sites | subelements('envs') | map(attribute=1) | map(attribute='user') | join(',') }}
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    AllowTcpForwarding no
+    AllowStreamLocalForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTunnel no
+    PermitTTY no

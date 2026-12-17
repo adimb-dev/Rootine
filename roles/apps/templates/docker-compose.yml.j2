@@ -1,0 +1,64 @@
+---
+networks:
+  {{ traefik_network }}:
+    external: true
+  {{ apps_network_prefix }}_{{ app.environment }}:
+    external: true
+
+services:
+  {{ app.name | replace('.', '_') }}:
+    container_name: {{ app.name }}
+    image: {{ app.image | default(app.name + ':latest') }}
+    restart: {{ app.restart_policy | default('unless-stopped') }}
+{% if app.user is defined %}
+    user: "{{ app.user }}"
+{% endif %}
+    security_opt:
+      - no-new-privileges:true
+{% if app.cap_drop | default([]) %}
+    cap_drop:
+{% for cap in app.cap_drop %}
+      - {{ cap }}
+{% endfor %}
+{% endif %}
+{% if app.cap_add | default([]) %}
+    cap_add:
+{% for cap in app.cap_add %}
+      - {{ cap }}
+{% endfor %}
+{% endif %}
+{% if app.ports | default([]) %}
+    ports:
+{% for port in app.ports %}
+      - "{{ port }}"
+{% endfor %}
+{% endif %}
+{% if app.volumes | default([]) %}
+    volumes:
+{% for vol in app.volumes %}
+      - "{{ vol }}"
+{% endfor %}
+{% endif %}
+    environment:
+      TZ: "{{ timezone }}"
+{% for key, value in (app.env | default({})).items() %}
+      {{ key }}: "{{ value }}"
+{% endfor %}
+    networks:
+      - {{ traefik_network }}
+      - {{ apps_network_prefix }}_{{ app.environment }}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.{{ app.name | replace('.', '-') }}.rule: "Host(`{{ app.domain_override if app.domain_override is defined else (app.name + '.' + app.environment + '.' + internal_subdomain + '.' + domain if app.private | default(false) else (app.name + '.' + app.environment + '.' + domain if (app.subdomain_prefix | default(subdomain_prefix)) else app.name + '.' + domain)) }}`)"
+      traefik.http.routers.{{ app.name | replace('.', '-') }}.entrypoints: websecure
+      traefik.http.routers.{{ app.name | replace('.', '-') }}.tls: "true"
+      traefik.http.services.{{ app.name | replace('.', '-') }}.loadbalancer.server.port: "{{ app.port }}"
+{% if traefik_acme_enabled %}
+      traefik.http.routers.{{ app.name | replace('.', '-') }}.tls.certresolver: letsencrypt
+{% endif %}
+{% if app.private | default(false) %}
+      traefik.http.routers.{{ app.name | replace('.', '-') }}.middlewares: private-only@file
+{% endif %}
+{% for key, value in (app.labels | default({})).items() %}
+      {{ key }}: "{{ value }}"
+{% endfor %}

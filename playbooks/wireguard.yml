@@ -1,0 +1,38 @@
+---
+# WireGuard peer management — add, update, or revoke peers.
+#
+# Workflow:
+#   1. Generate keypair on the client:
+#        macOS/Linux: bash scripts/gen-wireguard-peer.sh
+#        Windows:     .\scripts\gen-wireguard-peer.ps1
+#   2. Add or remove the peer block in vars/wireguard.yml
+#   3. Run this playbook:
+#        ansible-playbook -i inventory/ playbooks/wireguard.yml
+- name: Manage WireGuard peers
+  hosts: all
+  vars_files:
+    - ../vars/wireguard.yml
+  roles:
+    - role: wireguard
+      tags: wireguard
+
+- name: WireGuard summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/wireguard.yml
+  tasks:
+    - name: WireGuard summary
+      ansible.builtin.debug:
+        msg:
+          - "──────────────────────────────────────────────────"
+          - " WIREGUARD — Configuration applied"
+          - "──────────────────────────────────────────────────"
+          - ""
+          - "  Server public key: {{ wg_server_pubkey }}"
+          - "  VPN subnet:        {{ wireguard_subnet }}"
+          - ""
+          - "  To add a peer: edit vars/wireguard.yml, re-run this playbook"
+          - "  To revoke a peer: remove the block, re-run this playbook"
+          - "──────────────────────────────────────────────────"
+      run_once: true

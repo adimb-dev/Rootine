@@ -1,0 +1,42 @@
+---
+ci_deploy_root: /opt/ci-deploy
+ci_deploy_deploy_dir: /opt/deploy
+ci_deploy_log: /var/log/ci-deploy.log
+ci_deploy_healthcheck_timeout: 150 # seconds
+
+ci_deploy_vps_vpn_ip: "10.0.0.1" # VPS address inside the WireGuard tunnel (wg0)
+ci_deploy_wg_endpoint: "vpn.example.com:51820" # must be reachable from the internet
+
+# One pipeline per site, each with its own image, GHCR credentials and GitHub repo — a leak or a
+# bad deploy on one site cannot touch another. Populate in vars/ci_deploy.yml — see
+# examples/ci_deploy.yml. To add a custom stack (not the generic app+db one), drop a
+# compose.yml.j2 in vars/ci_deploy/<site name>/ — gitignored like vars/ci_deploy.yml itself, so a
+# site-specific stack never ends up committed to this public repo's generic role.
+# ci_deploy_sites:
+#   - name: site_a
+#     image: "ghcr.io/<account>/<repo>"  # must be lowercase
+#     github_repo: "<account>/<repo>"    # only needed for --tags github
+#     ghcr_user: "{{ vault_ci_deploy_ghcr_user_site_a }}"
+#     ghcr_token: "{{ vault_ci_deploy_ghcr_token_site_a }}"
+#     envs:
+#       - name: staging
+#         user: deploy-site_a-staging
+#         host: "site-a.staging.{{ internal_subdomain }}.{{ domain }}"
+#         private: true # routed behind the private-only Traefik middleware
+#         ci_peer_ip: 10.0.3.2
+#         ssh_pubkey: "{{ vault_ci_deploy_ssh_pubkey_site_a_staging }}"
+#         ssh_privkey: "{{ vault_ci_deploy_ssh_privkey_site_a_staging }}" # only for the SSH_PRIVATE_KEY secret
+#         wg_privkey: "{{ vault_ci_deploy_wg_privkey_site_a_staging }}"   # only for the WG_CONFIG secret
+#         wg_psk: "{{ vault_ci_deploy_wg_psk_site_a_staging }}"
+#         app_env: "{{ vault_ci_deploy_app_env_site_a_staging }}"
+#       - name: production
+#         user: deploy-site_a-production
+#         host: "{{ domain }}"
+#         private: false
+#         ci_peer_ip: 10.0.3.3
+#         ssh_pubkey: "{{ vault_ci_deploy_ssh_pubkey_site_a_production }}"
+#         ssh_privkey: "{{ vault_ci_deploy_ssh_privkey_site_a_production }}"
+#         wg_privkey: "{{ vault_ci_deploy_wg_privkey_site_a_production }}"
+#         wg_psk: "{{ vault_ci_deploy_wg_psk_site_a_production }}"
+#         app_env: "{{ vault_ci_deploy_app_env_site_a_production }}"
+ci_deploy_sites: []

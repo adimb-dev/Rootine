@@ -1,0 +1,85 @@
+---
+# CI/CD deploy pipeline — one entry per site, each with its own image, GHCR token, GitHub repo
+# and environments. GitHub Actions connects over WireGuard and triggers a locked-down deploy
+# script by SSH. See roles/ci_deploy and docs/playbooks.md for the full picture.
+#
+# Prerequisites, per site and environment (generate once, on your workstation, never on the VPS)
+# — see docs/ci-deploy-setup.md step 1 for the full walkthrough:
+#   mkdir -m 700 /tmp/ci-deploy-keys && cd /tmp/ci-deploy-keys
+#   ssh-keygen -t ed25519 -N '' -C "ci-<site>-staging" -f ssh_staging
+#   wg genkey | tee wg_staging.key | wg pubkey > wg_staging.pub
+#   wg genpsk > wg_staging.psk
+#   # repeat the 3 lines above for production (swap "staging" for "production")
+#   # then: ansible-vault edit inventory/group_vars/all/vault.yml
+#   # paste the public/private keys and psk under vault_ci_deploy_*, then:
+#   shred -u /tmp/ci-deploy-keys/* && rmdir /tmp/ci-deploy-keys
+#
+# Required vault entries (inventory/group_vars/all/vault.yml):
+#   Per site:       vault_ci_deploy_ghcr_user_<site>, vault_ci_deploy_ghcr_token_<site> (read:packages PAT)
+#   Per site+env:    vault_ci_deploy_ssh_pubkey_<site>_<env>, vault_ci_deploy_ssh_privkey_<site>_<env>
+#                    vault_ci_deploy_wg_pubkey_<site>_<env>, vault_ci_deploy_wg_privkey_<site>_<env>,
+#                    vault_ci_deploy_wg_psk_<site>_<env>
+#                    vault_ci_deploy_app_env_<site>_<env>: { KEY: value, ... }
+#
+# Also add the WireGuard peers (one per site+env) to vars/wireguard.yml — see examples/wireguard.yml.
+#
+# Each site uses the generic app+db compose template (roles/ci_deploy/templates/compose.yml.j2).
+# For a site with a different stack, drop a compose.yml.j2 in vars/ci_deploy/<site name>/ —
+# gitignored, never committed to this public repo. See docs/ci-deploy-setup.md step 5.
+#
+# alert (optional, per environment): false (default, no rule) | warning | true/critical —
+# adds a Prometheus ContainerDown rule for that environment's app container, same mechanism as
+# apps[].alert. Only takes effect if playbooks/monitoring.yml (or bootstrap.yml) can see this
+# file — see docs/playbooks.md#ci_deployyml.
+
+ci_deploy_vps_vpn_ip: "10.0.0.1" # must match wireguard_server_address's host part
+ci_deploy_wg_endpoint: "vpn.example.com:51820" # reachable from the internet, UDP
+
+ci_deploy_sites:
+  - name: site_a
+    image: "ghcr.io/<account>/site-a" # lowercase only
+    github_repo: "<account>/site-a" # only needed for --tags github
+    ghcr_user: "{{ vault_ci_deploy_ghcr_user_site_a }}"
+    ghcr_token: "{{ vault_ci_deploy_ghcr_token_site_a }}"
+    envs:
+      - name: staging
+        user: deploy-site_a-staging
+        # Private hosts resolve via Unbound (roles/unbound), not public DNS — the record is
+        # generated automatically from this value, no Cloudflare change needed.
+        host: "site-a.staging.{{ internal_subdomain }}.{{ domain }}"
+        private: true # behind the private-only Traefik middleware (VPN only)
+        alert: warning
+        ci_peer_ip: "10.0.3.2"
+        ssh_pubkey: "{{ vault_ci_deploy_ssh_pubkey_site_a_staging }}"
+        ssh_privkey: "{{ vault_ci_deploy_ssh_privkey_site_a_staging }}" # only used to build the SSH_PRIVATE_KEY secret
+        wg_privkey: "{{ vault_ci_deploy_wg_privkey_site_a_staging }}" # only used to build the WG_CONFIG secret
+        wg_psk: "{{ vault_ci_deploy_wg_psk_site_a_staging }}"
+        app_env: "{{ vault_ci_deploy_app_env_site_a_staging }}"
+      - name: production
+        user: deploy-site_a-production
+        host: "site-a.example.com"
+        private: false
+        alert: critical
+        ci_peer_ip: "10.0.3.3"
+        ssh_pubkey: "{{ vault_ci_deploy_ssh_pubkey_site_a_production }}"
+        ssh_privkey: "{{ vault_ci_deploy_ssh_privkey_site_a_production }}"
+        wg_privkey: "{{ vault_ci_deploy_wg_privkey_site_a_production }}"
+        wg_psk: "{{ vault_ci_deploy_wg_psk_site_a_production }}"
+        app_env: "{{ vault_ci_deploy_app_env_site_a_production }}"
+
+  - name: site_b
+    image: "ghcr.io/<account>/site-b"
+    github_repo: "<account>/site-b"
+    ghcr_user: "{{ vault_ci_deploy_ghcr_user_site_b }}"
+    ghcr_token: "{{ vault_ci_deploy_ghcr_token_site_b }}"
+    envs:
+      - name: production
+        user: deploy-site_b-production
+        host: "site-b.example.com"
+        private: false
+        ci_peer_ip: "10.0.3.4"
+        ssh_pubkey: "{{ vault_ci_deploy_ssh_pubkey_site_b_production }}"
+        ssh_privkey: "{{ vault_ci_deploy_ssh_privkey_site_b_production }}"
+        wg_privkey: "{{ vault_ci_deploy_wg_privkey_site_b_production }}"
+        wg_psk: "{{ vault_ci_deploy_wg_psk_site_b_production }}"
+        app_env: "{{ vault_ci_deploy_app_env_site_b_production }}"

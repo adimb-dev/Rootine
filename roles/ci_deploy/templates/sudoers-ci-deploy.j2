@@ -1,0 +1,4 @@
+# Managed by Ansible (role ci_deploy)
+{% for site, env in ci_deploy_sites | subelements('envs') %}
+{{ env.user }} ALL=(root) NOPASSWD: {{ ci_deploy_deploy_dir }}/deploy-{{ site.name }}.sh {{ env.name }} *
+{% endfor %}

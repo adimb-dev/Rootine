@@ -1,0 +1,14 @@
+---
+traefik_version: latest
+traefik_error_pages_version: 3.3.3
+traefik_dir: /opt/services/traefik
+traefik_log_level: INFO
+traefik_dashboard_enabled: false
+traefik_dns_provider: ""
+traefik_error_pages_theme: l7
+traefik_crowdsec_plugin_version: "v1.3.5"
+traefik_crowdsec_lapi_host: "crowdsec:8080"
+traefik_crowdsec_appsec_host: "crowdsec:7422"
+
+# crowdsec_traefik_bouncer_key_path is defined in inventory/group_vars/all/vars.yml — shared
+# with roles/crowdsec (the writer), not a role default here, so the two can never drift apart.

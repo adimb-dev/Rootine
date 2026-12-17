@@ -1,0 +1,141 @@
+---
+- name: Ensure the SSH access group exists
+  ansible.builtin.group:
+    name: "{{ ssh_users_group }}"
+    state: present
+
+- name: Gather existing groups
+  ansible.builtin.getent:
+    database: group
+
+- name: Assert requested groups already exist
+  ansible.builtin.assert:
+    that: (item.groups | default([]) | difference(ansible_facts.getent_group.keys() | list)) | length == 0
+    fail_msg: >-
+      User '{{ item.name }}' requests group(s) that do not exist yet:
+      {{ item.groups | default([]) | difference(ansible_facts.getent_group.keys() | list) | join(', ') }}.
+      Create the group first (e.g. run the role that owns it) or fix vars/users.yml.
+  loop: "{{ users | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.state | default('present') == 'present'
+
+- name: Generate SSH key pair locally
+  community.crypto.openssh_keypair:
+    path: "~/.ssh/{{ item.ssh_key_name | default(item.name + '@' + domain) }}"
+    type: ed25519
+    comment: "{{ item.name }}@{{ domain }}"
+    regenerate: never
+  delegate_to: localhost
+  become: false
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.generate_ssh_key | default(false)
+
+- name: Manage user accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    groups: "{{ (item.groups | default([])) + [ssh_users_group] }}"
+    append: true
+    shell: "{{ item.shell | default('/usr/bin/zsh') }}"
+    create_home: true
+  loop: "{{ users | default([]) }}"
+
+- name: Inject SSH public keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.ssh_keys | join('\n') }}"
+    state: present
+    exclusive: false
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.ssh_keys is defined
+    - item.ssh_keys | length > 0
+
+- name: Inject generated SSH public key
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('file', '~/.ssh/' + (item.ssh_key_name | default(item.name + '@' + domain)) + '.pub') }}"
+    state: present
+    exclusive: false
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.generate_ssh_key | default(false)
+
+- name: Generate GitHub deploy key on server
+  community.crypto.openssh_keypair:
+    path: "/home/{{ item.name }}/.ssh/github"
+    type: ed25519
+    comment: "{{ item.name }}@{{ domain }}-github"
+    regenerate: never
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.github_deploy_key | default(false)
+
+- name: Configure SSH to use deploy key for GitHub
+  ansible.builtin.blockinfile:
+    path: "/home/{{ item.name }}/.ssh/config"
+    create: true
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0600"
+    marker: "# {mark} ANSIBLE MANAGED — github"
+    block: |
+      Host github.com
+        IdentityFile ~/.ssh/github
+        StrictHostKeyChecking accept-new
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.github_deploy_key | default(false)
+
+- name: Read GitHub deploy public key
+  ansible.builtin.slurp:
+    src: "/home/{{ item.name }}/.ssh/github.pub"
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.github_deploy_key | default(false)
+  register: github_pubkeys
+
+- name: Display GitHub deploy public key
+  ansible.builtin.debug:
+    msg: "Add to GitHub for user {{ item.item.name }}: {{ item.content | b64decode | trim }}"
+  loop: "{{ github_pubkeys.results }}"
+  when: item.content is defined
+
+- name: Grant passwordless sudo
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/{{ item.name }}"
+    content: "{{ item.name }} ALL=(ALL) NOPASSWD:ALL\n"
+    validate: "visudo -cf %s"
+    mode: "0440"
+  loop: "{{ users | default([]) }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.nopasswd_sudo | default(false)
+
+- name: Remove sudoers entry for absent users
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/{{ item.name }}"
+    state: absent
+  loop: "{{ users | default([]) }}"
+  when: item.state | default('present') == 'absent'
+
+- name: Deploy zshrc
+  ansible.builtin.copy:
+    src: "{{ item.zshrc | default('default.zshrc') }}"
+    dest: "/home/{{ item.name }}/.zshrc"
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0644"
+    force: false
+  loop: "{{ users | default([]) }}"
+  when: item.state | default('present') == 'present'

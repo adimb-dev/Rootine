@@ -1,0 +1,61 @@
+---
+monitoring_dir: /opt/services/monitoring
+monitoring_network: monitoring
+
+monitoring_prometheus_version: v2.51.0
+monitoring_grafana_version: "10.4.0"
+monitoring_loki_version: "3.0.0"
+monitoring_promtail_version: "3.0.0"
+monitoring_node_exporter_version: v1.7.0
+monitoring_cadvisor_version: "0.56.2"
+monitoring_alertmanager_version: v0.27.0
+# Access — set to false to expose without VPN restriction
+monitoring_private: true
+
+monitoring_grafana_subdomain: grafana
+monitoring_alertmanager_subdomain: alertmanager
+
+monitoring_prometheus_retention: 30d
+monitoring_loki_retention: 720h
+
+# Grafana — no insecure default: must be set via vault (vault_grafana_admin_password), see
+# examples/monitoring.yml. The role fails loudly if this is still empty.
+monitoring_grafana_admin_user: admin
+monitoring_grafana_admin_password: ""
+
+# SMTP — leave empty to disable email notifications
+monitoring_alert_smtp_host: ""
+monitoring_alert_smtp_port: "587"
+monitoring_alert_smtp_user: ""
+monitoring_alert_smtp_password: "{{ vault_monitoring_smtp_password | default('') }}"
+monitoring_alert_email_from: ""
+monitoring_alert_email_to: ""
+
+monitoring_alert_cpu_threshold: 80
+monitoring_alert_memory_threshold: 85
+monitoring_alert_disk_threshold: 85
+monitoring_alert_error_rate_threshold: 5
+
+# Only needed so rules.yml.j2's per-app ContainerDown rules don't fail when vars/apps.yml isn't
+# loaded (not every playbook that includes this role also loads it — see roles/apps).
+apps: []
+
+monitoring_supervised_containers:
+  - { name: prometheus,    severity: critical }
+  - { name: grafana,       severity: critical }
+  - { name: alertmanager,  severity: critical }
+  - { name: crowdsec,      severity: critical }
+  - { name: loki,          severity: warning  }
+  - { name: promtail,      severity: warning  }
+  - { name: node-exporter, severity: warning  }
+  - { name: cadvisor,      severity: warning  }
+  - { name: unbound,       severity: warning  }
+
+# Grafana community dashboards — override revision to pin a specific version
+monitoring_grafana_community_dashboards:
+  - id: 1860
+    name: node-exporter-full.json
+    revision: 37
+  - id: 17346
+    name: traefik.json
+    revision: 9

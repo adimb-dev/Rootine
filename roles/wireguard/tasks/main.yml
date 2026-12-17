@@ -1,0 +1,116 @@
+---
+- name: Assert peers are configured
+  ansible.builtin.assert:
+    that: wireguard_peers | length > 0
+    fail_msg: "No WireGuard peers defined. Add peers to vars/wireguard.yml (see examples/wireguard.yml)"
+
+- name: Install WireGuard
+  ansible.builtin.apt:
+    name:
+      - wireguard
+      - wireguard-tools
+    state: present
+    update_cache: true
+
+- name: Load WireGuard kernel module
+  community.general.modprobe:
+    name: wireguard
+    state: present
+
+- name: Enable IP forwarding
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_set: true
+    state: present
+    reload: true
+
+- name: Check if server private key exists
+  ansible.builtin.stat:
+    path: /etc/wireguard/privatekey
+  register: wg_privatekey_stat
+
+- name: Generate server private key
+  ansible.builtin.shell:
+    cmd: wg genkey
+  register: wg_genkey
+  when: not wg_privatekey_stat.stat.exists
+  changed_when: true
+
+- name: Write server private key
+  ansible.builtin.copy:
+    content: "{{ wg_genkey.stdout }}\n"
+    dest: /etc/wireguard/privatekey
+    mode: "0600"
+    owner: root
+    group: root
+  when: not wg_privatekey_stat.stat.exists
+
+- name: Read server private key
+  ansible.builtin.slurp:
+    src: /etc/wireguard/privatekey
+  register: wg_privatekey_slurp
+
+- name: Derive server public key
+  ansible.builtin.shell:
+    cmd: wg pubkey < /etc/wireguard/privatekey
+  register: wg_pubkey
+  changed_when: false
+
+- name: Store server public key as host fact
+  ansible.builtin.set_fact:
+    wg_server_pubkey: "{{ wg_pubkey.stdout }}"
+
+- name: Show server public key
+  ansible.builtin.debug:
+    msg: "WireGuard server public key: {{ wg_server_pubkey }}"
+
+- name: Deploy wg0 config
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    mode: "0600"
+    owner: root
+    group: root
+  notify: Reload wg0
+
+- name: Enable and start WireGuard
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ wireguard_interface }}"
+    enabled: true
+    state: started
+
+- name: Ensure kernel routes exist for every peer's AllowedIPs
+  # wg syncconf (see the Reload wg0 handler) updates WireGuard's own peer/crypto-routing state
+  # but never touches the kernel IP routing table — that's a wg-quick-only convenience, run once
+  # at service start. A peer added later via syncconf alone gets no route, so replies to it go
+  # out the default route instead of wg0. ip route replace is idempotent and never drops the
+  # interface, so safe to run on every apply.
+  ansible.builtin.command:
+    cmd: ip route replace {{ item.allowed_ip }} dev {{ wireguard_interface }}
+  loop: "{{ wireguard_peers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+
+- name: Get current kernel routes on the WireGuard interface
+  ansible.builtin.command:
+    cmd: ip route show dev {{ wireguard_interface }}
+  register: wg_current_routes
+  changed_when: false
+  check_mode: false
+
+- name: Remove kernel routes for peers no longer configured
+  # wg syncconf drops a removed peer's crypto-routing state, but the kernel route added above
+  # for its AllowedIPs is never cleaned up on its own — left in place, traffic to that address
+  # still routes out wg0 after revocation. Restricted to host (/32) routes so the interface's
+  # own connected subnet route (from wireguard_server_address) is never a deletion candidate.
+  ansible.builtin.command:
+    cmd: ip route del {{ item }} dev {{ wireguard_interface }}
+  loop: >-
+    {{ (wg_current_routes.stdout_lines
+        | select('match', '^([0-9]{1,3}\.){3}[0-9]{1,3}(/32)? ')
+        | map('regex_replace', '^([0-9.]+)(/32)? .*$', '\1')
+        | list)
+       | difference(wireguard_peers | map(attribute='allowed_ip') | map('regex_replace', '/32$', '') | list) }}
+  changed_when: true

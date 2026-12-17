@@ -1,0 +1,134 @@
+---
+- name: Assert Grafana admin password is set
+  ansible.builtin.assert:
+    that: monitoring_grafana_admin_password | default('') | length > 0
+    fail_msg: >-
+      monitoring_grafana_admin_password is not set. Define it via vault
+      (vault_grafana_admin_password) in vars/monitoring.yml — see examples/monitoring.yml.
+
+- name: Create monitoring directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+  loop:
+    - "{{ monitoring_dir }}/prometheus/config"
+    - "{{ monitoring_dir }}/prometheus/data"
+    - "{{ monitoring_dir }}/alertmanager/config"
+    - "{{ monitoring_dir }}/alertmanager/data"
+    - "{{ monitoring_dir }}/loki/config"
+    - "{{ monitoring_dir }}/loki/data"
+    - "{{ monitoring_dir }}/promtail/config"
+    - "{{ monitoring_dir }}/grafana/data"
+    - "{{ monitoring_dir }}/grafana/provisioning/datasources"
+    - "{{ monitoring_dir }}/grafana/provisioning/dashboards"
+    - "{{ monitoring_dir }}/grafana/provisioning/dashboards/community"
+    - "{{ monitoring_dir }}/grafana/provisioning/dashboards/custom"
+
+- name: Set Loki data directory ownership
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/loki/data"
+    owner: "10001"
+    group: "10001"
+    mode: "0755"
+
+- name: Set Grafana data directory ownership
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/grafana/data"
+    owner: "472"
+    group: "472"
+    mode: "0755"
+
+- name: Set Prometheus data directory ownership
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/prometheus/data"
+    owner: "65534"
+    group: "65534"
+    mode: "0755"
+
+- name: Deploy Prometheus config
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ monitoring_dir }}/prometheus/config/prometheus.yml"
+    mode: "0644"
+  notify: Restart prometheus
+
+- name: Deploy Prometheus alert rules
+  ansible.builtin.template:
+    src: rules.yml.j2
+    dest: "{{ monitoring_dir }}/prometheus/config/rules.yml"
+    mode: "0644"
+  notify: Restart prometheus
+
+- name: Deploy Alertmanager config
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ monitoring_dir }}/alertmanager/config/alertmanager.yml"
+    mode: "0644"
+  notify: Restart alertmanager
+
+- name: Deploy Loki config
+  ansible.builtin.template:
+    src: loki.yml.j2
+    dest: "{{ monitoring_dir }}/loki/config/loki.yml"
+    mode: "0644"
+  notify: Restart loki
+
+- name: Deploy Promtail config
+  ansible.builtin.template:
+    src: promtail.yml.j2
+    dest: "{{ monitoring_dir }}/promtail/config/promtail.yml"
+    mode: "0644"
+  notify: Restart promtail
+
+- name: Deploy Grafana datasources
+  ansible.builtin.template:
+    src: grafana-datasources.yml.j2
+    dest: "{{ monitoring_dir }}/grafana/provisioning/datasources/datasources.yml"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Deploy Grafana dashboard provisioning config
+  ansible.builtin.template:
+    src: grafana-dashboards.yml.j2
+    dest: "{{ monitoring_dir }}/grafana/provisioning/dashboards/dashboards.yml"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Download community dashboards
+  ansible.builtin.get_url:
+    url: "https://grafana.com/api/dashboards/{{ item.id }}/revisions/{{ item.revision }}/download"
+    dest: "{{ monitoring_dir }}/grafana/provisioning/dashboards/community/{{ item.name }}"
+    mode: "0644"
+    force: false
+  loop: "{{ monitoring_grafana_community_dashboards }}"
+  ignore_errors: true
+  register: dashboards_download
+
+- name: Report failed dashboard downloads
+  ansible.builtin.debug:
+    msg: "Failed to download dashboard: {{ item.item.name }} (id={{ item.item.id }}, rev={{ item.item.revision }})"
+  loop: "{{ dashboards_download.results }}"
+  when: item is failed
+
+- name: Deploy custom dashboards
+  ansible.builtin.copy:
+    src: grafana/dashboards/
+    dest: "{{ monitoring_dir }}/grafana/provisioning/dashboards/custom/"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Deploy Docker Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ monitoring_dir }}/docker-compose.yml"
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Deploy monitoring stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    state: present

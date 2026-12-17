@@ -1,0 +1,99 @@
+---
+# Audit playbook — detects ghost users and orphan Docker containers.
+# Read-only: makes no changes to the server.
+#
+# Ghost users:    system accounts (UID >= 1000) present on the server
+#                 but absent from vars/users.yml
+# Orphan containers: running Docker containers not declared in vars/apps.yml
+#
+# Usage: ansible-playbook playbooks/audit.yml
+- name: Audit ghost users and orphan containers
+  hosts: all
+  vars_files:
+    - ../vars/users.yml
+    - ../vars/apps.yml
+  tasks:
+    - name: Check for optional vars/ci_deploy.yml on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      delegate_to: localhost
+      become: false
+      register: _ci_deploy_vars_file
+
+    - name: Load vars/ci_deploy.yml if this VPS runs ci_deploy pipelines
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      when: _ci_deploy_vars_file.stat.exists
+
+    - name: Get login users from the server (UID >= 1000)
+      ansible.builtin.shell:
+        cmd: >
+          getent passwd |
+          awk -F: '$3 >= 1000 && $7 != "/usr/sbin/nologin" && $7 != "/bin/false" {print $1}'
+      register: server_users_raw
+      changed_when: false
+
+    - name: Build expected user list from vars/users.yml
+      ansible.builtin.set_fact:
+        expected_users: "{{ users | default([]) | selectattr('state', 'defined') | rejectattr('state', 'equalto', 'absent') | map(attribute='name') | list
+                          + users | default([]) | rejectattr('state', 'defined') | map(attribute='name') | list }}"
+
+    - name: Detect ghost users
+      ansible.builtin.set_fact:
+        ghost_users: "{{ server_users_raw.stdout_lines | reject('in', expected_users) | list }}"
+
+    - name: Get all running Docker containers
+      community.docker.docker_host_info:
+        containers: true
+        containers_filters:
+          status: running
+      register: docker_info
+
+    - name: Build expected container list from vars/apps.yml
+      ansible.builtin.set_fact:
+        expected_containers: "{{ (apps | default([]) | map(attribute='name') | list)
+                               + ['traefik', 'unbound', 'prometheus', 'grafana', 'loki',
+                                  'promtail', 'alertmanager', 'node-exporter',
+                                  'cadvisor', 'crowdsec'] }}"
+
+    - name: Build the ci_deploy container prefixes (one per site, any environment)
+      ansible.builtin.set_fact:
+        ci_deploy_container_prefixes: "{{ ci_deploy_sites | default([]) | map(attribute='name') | map('regex_replace', '^', '^ci-deploy-') | list }}"
+
+    - name: Detect orphan containers
+      ansible.builtin.set_fact:
+        orphan_containers: "{{ docker_info.containers
+                              | map(attribute='Names')
+                              | flatten
+                              | map('regex_replace', '^/', '')
+                              | reject('in', expected_containers)
+                              | reject('match', ci_deploy_container_prefixes | join('|') if ci_deploy_container_prefixes | length > 0 else '(?!)')
+                              | list }}"
+
+    - name: Audit report
+      ansible.builtin.debug:
+        msg: |
+
+          ════════════════════════════════════════════════════════════
+           AUDIT REPORT — {{ hostname }}
+          ════════════════════════════════════════════════════════════
+
+           Ghost users (on server, not in vars/users.yml):
+          {% if ghost_users | length > 0 %}
+          {% for user in ghost_users %}
+             - {{ user }}
+          {% endfor %}
+          {% else %}
+             None detected.
+          {% endif %}
+
+           Orphan containers (running, not in vars/apps.yml):
+          {% if orphan_containers | length > 0 %}
+          {% for container in orphan_containers %}
+             - {{ container }}
+          {% endfor %}
+          {% else %}
+             None detected.
+          {% endif %}
+
+          ════════════════════════════════════════════════════════════

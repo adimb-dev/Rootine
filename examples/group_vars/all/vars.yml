@@ -1,0 +1,49 @@
+---
+# Target state — these values define what the server should look like after bootstrap.
+ansible_python_interpreter: /usr/bin/python3
+
+hostname: myvps
+timezone: Europe/Paris
+ssh_port: 2222
+
+motd_title: "My VPS"
+extra_packages: []
+
+# See all providers: https://go-acme.github.io/lego/dns/index.html
+traefik_dns_provider: ovh
+domain: example.com
+acme_email: admin@example.com
+# Set to false for local/private environments where Let's Encrypt cannot reach the server.
+# Traefik will use a self-signed certificate instead.
+traefik_acme_enabled: true
+
+# WireGuard VPN
+# Global (not just a roles/wireguard default) — roles/ci_deploy references it too, without
+# depending on the wireguard role ever having run in the same play.
+wireguard_interface: wg0
+wireguard_port: 51820
+wireguard_server_address: "10.0.0.1/24"
+wireguard_subnet: "10.0.0.0/16"
+wireguard_admin_subnet: "10.0.1.0/24"
+wireguard_guest_subnet: "10.0.2.0/24"
+# CI/CD peers (see roles/ci_deploy) — narrower trust than admin: SSH to the VPS only, no routing
+# to other peers, enforced in roles/ci_deploy/tasks/firewall.yml.
+wireguard_ci_subnet: "10.0.3.0/24"
+
+# Subdomain prefix used for private (VPN-only) apps: <app>.<internal_subdomain>.<domain>
+# Add a wildcard DNS record *.private.example.com → your server IP in your DNS provider.
+internal_subdomain: private
+
+# Docker network shared between Traefik and other services
+traefik_network: traefik
+
+# SSH access gate (see roles/hardening sshd_config.j2 AllowGroups) — static group names, members
+# are managed by roles/users and roles/ci_deploy. Never templated from a dynamic list: adding a
+# user or a ci_deploy site never requires re-running hardening.
+ssh_users_group: ssh-users
+ci_deploy_ssh_group: ssh-ci-deploy
+
+# Path CrowdSec writes the Traefik bouncer API key to — shared between roles/crowdsec (writer)
+# and roles/traefik (reader), same reasoning as wireguard_interface above: neither role depends
+# on the other having run in the same play, so this can't live in just one role's defaults.
+crowdsec_traefik_bouncer_key_path: /etc/crowdsec/bouncers/.traefik_api_key

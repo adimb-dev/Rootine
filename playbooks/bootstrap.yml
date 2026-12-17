@@ -1,0 +1,171 @@
+---
+# Full infrastructure provisioning — idempotent, safe to re-run.
+# First run: set inventory/hosts.yml to pre-bootstrap state (see examples/hosts.yml).
+# Subsequent runs: update inventory/hosts.yml to post-bootstrap state (WireGuard IP, admin user, custom port).
+- name: Bootstrap VPS
+  hosts: all
+  vars_files:
+    - ../vars/users.yml
+    - ../vars/wireguard.yml
+    - ../vars/monitoring.yml
+    - ../vars/apps.yml
+  pre_tasks:
+    - name: Assert critical variables are defined
+      ansible.builtin.assert:
+        that:
+          - domain is defined and domain | length > 0
+          - timezone is defined and timezone | length > 0
+          - acme_email is defined and '@' in acme_email
+          - ssh_port is defined and ssh_port | int > 0 and ssh_port | int < 65536
+          - wireguard_port is defined and wireguard_port | int > 0 and wireguard_port | int < 65536
+          - wireguard_peers is defined and wireguard_peers | length > 0
+        fail_msg: "Pre-flight check failed — verify group_vars, host_vars and vault before running bootstrap"
+      tags: always
+
+  tasks:
+    - name: Check for optional vars/ci_deploy.yml on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      delegate_to: localhost
+      become: false
+      register: _ci_deploy_vars_file
+      tags: always
+
+    - name: Load vars/ci_deploy.yml if this VPS runs ci_deploy pipelines
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../vars/ci_deploy.yml"
+      when: _ci_deploy_vars_file.stat.exists
+      tags: always
+
+    - name: Run common role
+      ansible.builtin.include_role:
+        name: common
+        apply:
+          tags: common
+      tags: common
+
+    - name: Run wireguard role
+      ansible.builtin.include_role:
+        name: wireguard
+        apply:
+          tags: wireguard
+      tags: wireguard
+
+    - name: Run hardening role
+      ansible.builtin.include_role:
+        name: hardening
+        apply:
+          tags: hardening
+      tags: hardening
+
+    - name: Run docker role
+      ansible.builtin.include_role:
+        name: docker
+        apply:
+          tags: docker
+      tags: docker
+
+    - name: Flush handlers before deploying services
+      ansible.builtin.meta: flush_handlers
+
+    - name: Run unbound role
+      ansible.builtin.include_role:
+        name: unbound
+        apply:
+          tags: unbound
+      tags: unbound
+
+    - name: Run users role
+      ansible.builtin.include_role:
+        name: users
+        apply:
+          tags: users
+      tags: users
+
+    - name: Create Traefik Docker network
+      community.docker.docker_network:
+        name: "{{ traefik_network }}"
+        state: present
+      tags: traefik, crowdsec
+
+    - name: Run crowdsec role
+      ansible.builtin.include_role:
+        name: crowdsec
+        apply:
+          tags: crowdsec
+      tags: crowdsec
+
+    - name: Run traefik role
+      ansible.builtin.include_role:
+        name: traefik
+        apply:
+          tags: traefik
+      tags: traefik
+
+    - name: Run monitoring role
+      ansible.builtin.include_role:
+        name: monitoring
+        apply:
+          tags: monitoring
+      tags: monitoring
+
+- name: Post-bootstrap summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/users.yml
+    - ../vars/wireguard.yml
+  tasks:
+    - name: Collect local SSH key lines
+      ansible.builtin.set_fact:
+        _ssh_key_lines: >-
+          {{ _ssh_key_lines | default([]) + [
+            '  • ' + item.name + ': ~/.ssh/' + (item.ssh_key_name | default(item.name + '@' + domain)) + '.pub'
+          ] }}
+      loop: "{{ users | default([]) | selectattr('generate_ssh_key', 'defined') | selectattr('generate_ssh_key') | list }}"
+      run_once: true
+
+    - name: Read GitHub deploy public keys
+      ansible.builtin.slurp:
+        src: "/home/{{ item.name }}/.ssh/github.pub"
+      loop: "{{ users | default([]) | selectattr('github_deploy_key', 'defined') | selectattr('github_deploy_key') | list }}"
+      register: _github_pubkeys
+      failed_when: false
+
+    - name: Collect GitHub deploy key lines
+      ansible.builtin.set_fact:
+        _github_key_lines: >-
+          {{ _github_key_lines | default([]) + [
+            '  • ' + item.item.name + ': ' + (item.content | b64decode | trim)
+          ] }}
+      loop: "{{ _github_pubkeys.results | default([]) }}"
+      when: item.content is defined
+      run_once: true
+
+    - name: Bootstrap summary
+      ansible.builtin.debug:
+        msg: "{{ [
+          '──────────────────────────────────────────────────',
+          ' BOOTSTRAP COMPLETE — Next steps:',
+          '──────────────────────────────────────────────────',
+          '',
+          '  1. Add WireGuard pubkey to your client config [PublicKey]:',
+          '       ' + wg_server_pubkey,
+          '     (see examples/wireguard-client.conf.example)',
+          '',
+          '  2. SSH keys generated locally (for server access):',
+        ] + (_ssh_key_lines | default(['     (none)'])) + [
+          '',
+          '  3. Add GitHub deploy keys (read-only) to your repos:',
+        ] + (_github_key_lines | default(['     (none — set github_deploy_key: true in vars/users.yml)'])) + [
+          '',
+          '  4. SSH is now restricted to the VPN — connect via WireGuard',
+          '  5. Remove bootstrap user from vars/users.yml',
+          '  6. Update inventory/hosts.yml: set WireGuard IP, admin user, custom SSH port',
+          '  7. Re-run: ansible-playbook -i inventory/ playbooks/bootstrap.yml',
+          '  8. Deploy apps: ansible-playbook -i inventory/ playbooks/apps.yml',
+          '  9. CI/CD (optional): ansible-playbook -i inventory/ playbooks/ci_deploy.yml',
+          '     (see docs/ci-deploy-setup.md)',
+          '──────────────────────────────────────────────────',
+        ] }}"
+      run_once: true

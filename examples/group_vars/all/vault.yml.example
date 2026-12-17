@@ -1,0 +1,51 @@
+---
+# Encrypt this file with: ansible-vault encrypt inventory/group_vars/all/vault.yml
+# Edit after encryption with: ansible-vault edit inventory/group_vars/all/vault.yml
+
+# VPS default user password (used by bootstrap.yml only)
+vault_bootstrap_password: changeme
+
+# Grafana admin password
+vault_grafana_admin_password: changeme
+
+# SMTP password for alert emails (leave empty if not using email alerts)
+vault_monitoring_smtp_password: changeme
+
+# Traefik DNS challenge credentials (provider-specific env vars)
+# See all providers and required env vars: https://go-acme.github.io/lego/dns/index.html
+traefik_dns_provider_env:
+  OVH_ENDPOINT: ovh-eu
+  OVH_APPLICATION_KEY: changeme
+  OVH_APPLICATION_SECRET: changeme
+  OVH_CONSUMER_KEY: changeme
+
+# CI/CD deploy pipeline (see roles/ci_deploy, vars/ci_deploy.yml) — generate these on your
+# workstation, never on the VPS. One entry per site below; duplicate the block per site you add.
+# GHCR token is per site (read:packages PAT) so a leak on one site can't pull another's images.
+vault_ci_deploy_ghcr_user_site_a: changeme
+vault_ci_deploy_ghcr_token_site_a: changeme
+
+# One SSH keypair and one WireGuard keypair+psk per site+environment.
+vault_ci_deploy_ssh_pubkey_site_a_staging: "ssh-ed25519 AAAA... ci-site_a-staging"
+vault_ci_deploy_ssh_privkey_site_a_staging: |
+  -----BEGIN OPENSSH PRIVATE KEY-----
+  changeme
+  -----END OPENSSH PRIVATE KEY-----
+vault_ci_deploy_wg_pubkey_site_a_staging: changeme
+vault_ci_deploy_wg_privkey_site_a_staging: changeme # kept only to rebuild the runner's WG_CONFIG secret
+vault_ci_deploy_wg_psk_site_a_staging: changeme
+
+vault_ci_deploy_ssh_pubkey_site_a_production: "ssh-ed25519 AAAA... ci-site_a-production"
+vault_ci_deploy_ssh_privkey_site_a_production: |
+  -----BEGIN OPENSSH PRIVATE KEY-----
+  changeme
+  -----END OPENSSH PRIVATE KEY-----
+vault_ci_deploy_wg_pubkey_site_a_production: changeme
+vault_ci_deploy_wg_privkey_site_a_production: changeme
+vault_ci_deploy_wg_psk_site_a_production: changeme
+
+# Application secrets, one set per site+environment — becomes app.env on the VPS
+vault_ci_deploy_app_env_site_a_staging:
+  EXAMPLE_SECRET: changeme
+vault_ci_deploy_app_env_site_a_production:
+  EXAMPLE_SECRET: changeme

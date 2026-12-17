@@ -1,0 +1,72 @@
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+experimental:
+  plugins:
+    crowdsec-bouncer:
+      moduleName: "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
+      version: "{{ traefik_crowdsec_plugin_version }}"
+
+log:
+  level: {{ traefik_log_level }}
+
+accessLog: {}
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":443"
+    http:
+      middlewares:
+        - secure-headers@file
+        - error-pages@file
+        - crowdsec@file
+  metrics:
+    address: ":8082"
+
+metrics:
+  prometheus:
+    entryPoint: metrics
+    addEntryPointsLabels: true
+    addServicesLabels: true
+    addRoutersLabels: true
+
+certificatesResolvers:
+  letsencrypt-http:
+    acme:
+      email: {{ acme_email }}
+      storage: /acme/acme.json
+      httpChallenge:
+        entryPoint: web
+{% if traefik_dns_provider %}
+  letsencrypt:
+    acme:
+      email: {{ acme_email }}
+      storage: /acme/acme.json
+      dnsChallenge:
+        provider: {{ traefik_dns_provider }}
+        resolvers:
+          - "1.1.1.1:53"
+          - "8.8.8.8:53"
+{% endif %}
+
+
+providers:
+  docker:
+    exposedByDefault: false
+    network: {{ traefik_network }}
+  file:
+    filename: /config/dynamic.yml
+    watch: true
+
+api:
+  dashboard: {{ traefik_dashboard_enabled | lower }}
+  insecure: false

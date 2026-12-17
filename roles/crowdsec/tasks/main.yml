@@ -1,0 +1,158 @@
+---
+- name: Create CrowdSec directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+  loop:
+    - "{{ crowdsec_dir }}/acquis.d"
+    - "{{ crowdsec_dir }}/data"
+    - /etc/crowdsec/bouncers
+
+- name: Ensure monitoring network exists
+  community.docker.docker_network:
+    name: monitoring
+    state: present
+
+- name: Deploy CrowdSec acquis config
+  ansible.builtin.template:
+    src: crowdsec-acquis.yml.j2
+    dest: "{{ crowdsec_dir }}/acquis.d/custom.yaml"
+    mode: "0644"
+  notify: Restart crowdsec
+
+- name: Deploy CrowdSec config.yaml.local override
+  # Default image config binds Prometheus to 127.0.0.1 inside the container — unreachable from
+  # the "monitoring" Docker network even though they share it, so Prometheus's crowdsec scrape
+  # target is permanently down without this. config.yaml.local is CrowdSec's own merge-on-top
+  # override file, so this doesn't require replacing the full config.yaml.
+  ansible.builtin.template:
+    src: config.yaml.local.j2
+    dest: "{{ crowdsec_dir }}/config.yaml.local"
+    mode: "0644"
+  notify: Restart crowdsec
+
+- name: Deploy Docker Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ crowdsec_dir }}/docker-compose.yml"
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Deploy CrowdSec stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ crowdsec_dir }}"
+    state: present
+
+- name: Wait for CrowdSec API to be ready
+  ansible.builtin.command: docker exec crowdsec cscli lapi status
+  register: _crowdsec_lapi_status
+  until: _crowdsec_lapi_status.rc == 0
+  retries: 15
+  delay: 2
+  changed_when: false
+  check_mode: false
+
+- name: Add CrowdSec apt repository
+  ansible.builtin.shell:
+    cmd: curl -s https://packagecloud.io/install/repositories/crowdsec/crowdsec/script.deb.sh | os={{ crowdsec_apt_os }} dist={{ crowdsec_apt_dist }} bash
+    creates: /etc/apt/sources.list.d/crowdsec_crowdsec.list
+
+- name: Install CrowdSec firewall bouncer dependencies
+  ansible.builtin.apt:
+    name: ipset
+    state: present
+
+- name: Install CrowdSec firewall bouncer
+  ansible.builtin.apt:
+    name: crowdsec-firewall-bouncer-nftables
+    state: present
+    update_cache: true
+
+- name: Check registered CrowdSec bouncers
+  ansible.builtin.command: docker exec crowdsec cscli bouncers list -o json
+  register: crowdsec_bouncers
+  changed_when: false
+
+- name: Check bouncer API key files exist locally
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/crowdsec/bouncers/.api_key
+    - "{{ crowdsec_traefik_bouncer_key_path }}"
+  register: crowdsec_bouncer_key_stats
+
+- name: Re-register a bouncer whose local API key file was lost
+  # cscli bouncers add fails if the name is already registered, so a lost key file (volume
+  # wipe, partial restore) would otherwise leave this role stuck: name present in CrowdSec,
+  # but no local key to read. Delete first so the "Register ... bouncer" tasks below can recreate
+  # it cleanly.
+  ansible.builtin.command: "docker exec crowdsec cscli bouncers delete {{ item.name }}"
+  loop:
+    - { name: firewall-bouncer, key_file: /etc/crowdsec/bouncers/.api_key }
+    - { name: traefik-bouncer, key_file: "{{ crowdsec_traefik_bouncer_key_path }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    item.name in crowdsec_bouncers.stdout and
+    not (crowdsec_bouncer_key_stats.results | selectattr('item', 'eq', item.key_file) | map(attribute='stat.exists') | first)
+  changed_when: true
+
+- name: Register firewall bouncer in CrowdSec
+  ansible.builtin.command: docker exec crowdsec cscli bouncers add firewall-bouncer -o raw
+  register: crowdsec_bouncer_key
+  when: >-
+    'firewall-bouncer' not in crowdsec_bouncers.stdout or
+    not (crowdsec_bouncer_key_stats.results | selectattr('item', 'eq', '/etc/crowdsec/bouncers/.api_key') | map(attribute='stat.exists') | first)
+  changed_when: true
+
+- name: Store bouncer API key
+  ansible.builtin.copy:
+    content: "{{ crowdsec_bouncer_key.stdout }}"
+    dest: /etc/crowdsec/bouncers/.api_key
+    owner: root
+    group: root
+    mode: "0600"
+  when: crowdsec_bouncer_key is changed
+
+- name: Read bouncer API key
+  ansible.builtin.slurp:
+    src: /etc/crowdsec/bouncers/.api_key
+  register: crowdsec_bouncer_api_key_raw
+
+- name: Deploy firewall bouncer config
+  ansible.builtin.template:
+    src: crowdsec-firewall-bouncer.yaml.j2
+    dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    crowdsec_bouncer_api_key: "{{ crowdsec_bouncer_api_key_raw.content | b64decode | trim }}"
+  notify: Restart crowdsec-firewall-bouncer
+
+- name: Enable and start firewall bouncer
+  ansible.builtin.systemd:
+    name: crowdsec-firewall-bouncer
+    enabled: true
+    state: started
+
+- name: Register Traefik bouncer in CrowdSec
+  ansible.builtin.command: docker exec crowdsec cscli bouncers add traefik-bouncer -o raw
+  register: crowdsec_traefik_bouncer_key
+  when: >-
+    'traefik-bouncer' not in crowdsec_bouncers.stdout or
+    not (crowdsec_bouncer_key_stats.results | selectattr('item', 'eq', crowdsec_traefik_bouncer_key_path) | map(attribute='stat.exists') | first)
+  changed_when: true
+
+- name: Store Traefik bouncer API key
+  ansible.builtin.copy:
+    content: "{{ crowdsec_traefik_bouncer_key.stdout }}"
+    dest: "{{ crowdsec_traefik_bouncer_key_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: crowdsec_traefik_bouncer_key is changed

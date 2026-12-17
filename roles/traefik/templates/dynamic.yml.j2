@@ -1,0 +1,64 @@
+http:
+  middlewares:
+    crowdsec:
+      plugin:
+        crowdsec-bouncer:
+          crowdseclapikey: "{{ crowdsec_bouncer_api_key }}"
+          crowdseclapihost: "{{ traefik_crowdsec_lapi_host }}"
+          crowdseclapischeme: http
+          crowdsecappsecenabled: true
+          crowdsecappsechost: "{{ traefik_crowdsec_appsec_host }}"
+    secure-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        contentTypeNosniff: true
+        customFrameOptionsValue: "SAMEORIGIN"
+        referrerPolicy: "no-referrer"
+        permissionsPolicy: "geolocation=(), microphone=(), camera=()"
+        contentSecurityPolicy: "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; img-src * data: blob:"
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+    error-pages:
+      errors:
+        status:
+          - "400-599"
+        service: error-pages@file
+        query: "/{status}.html"
+    private-only:
+      ipAllowList:
+        sourceRange:
+          - "{{ wireguard_subnet }}"
+    admin-only:
+      ipAllowList:
+        sourceRange:
+          - "{{ wireguard_admin_subnet }}"
+  routers:
+    catch-all:
+      rule: "PathPrefix(`/`)"
+      priority: 1
+      entryPoints:
+        - websecure
+      service: error-pages
+{% if traefik_dns_provider %}
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: "{{ domain }}"
+            sans:
+              - "*.{{ domain }}"
+              - "*.{{ internal_subdomain }}.{{ domain }}"
+{% else %}
+      tls: {}
+{% endif %}
+
+  services:
+    error-pages:
+      loadBalancer:
+        servers:
+          - url: "http://error-pages:8080"

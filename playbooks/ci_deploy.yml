@@ -1,0 +1,116 @@
+---
+# CI/CD deploy pipeline — GitHub Actions connects over WireGuard and triggers a locked-down
+# deploy script by SSH. See roles/ci_deploy and examples/ci_deploy.yml for the full setup.
+# One pipeline per site (vars/ci_deploy.yml → ci_deploy_sites) — each with its own image, GHCR
+# token, GitHub repo and environments.
+#
+# hardening + ci_deploy only need to run together the first time (baseline UFW policy + the
+# static AllowGroups line in sshd_config). After that, --tags ci_deploy alone is enough to add a
+# site or rotate keys — see docs/playbooks.md#ci_deployyml.
+#
+# Usage:
+#   ansible-playbook -i inventory/ playbooks/ci_deploy.yml
+#   ansible-playbook -i inventory/ playbooks/ci_deploy.yml --check --diff   # dry run
+#   ansible-playbook -i inventory/ playbooks/ci_deploy.yml --tags github    # push GitHub secrets
+- name: Deploy CI/CD pipeline
+  hosts: all
+  vars_files:
+    - ../vars/users.yml
+    - ../vars/ci_deploy.yml
+  pre_tasks:
+    - name: Assert CI/CD sites are configured
+      ansible.builtin.assert:
+        that:
+          - ci_deploy_sites is defined and ci_deploy_sites | length > 0
+        fail_msg: "Configure vars/ci_deploy.yml first — see examples/ci_deploy.yml"
+      tags: always
+
+    - name: Assert image names are lowercase (GHCR requirement)
+      ansible.builtin.assert:
+        that: item.image == item.image | lower
+        fail_msg: "ci_deploy_sites[{{ item.name }}].image must be lowercase"
+      loop: "{{ ci_deploy_sites }}"
+      loop_control:
+        label: "{{ item.name }}"
+      tags: always
+
+    - name: Assert deploy account names are unique across every site and environment
+      ansible.builtin.assert:
+        that: >-
+          (ci_deploy_sites | subelements('envs') | map(attribute=1) | map(attribute='user') | list | unique | length)
+          == (ci_deploy_sites | subelements('envs') | list | length)
+        fail_msg: "Duplicate 'user' across ci_deploy_sites — each site+environment needs its own account"
+      tags: always
+
+    - name: Assert CI peer IPs are unique across every site and environment
+      ansible.builtin.assert:
+        that: >-
+          (ci_deploy_sites | subelements('envs') | map(attribute=1) | map(attribute='ci_peer_ip') | list | unique | length)
+          == (ci_deploy_sites | subelements('envs') | list | length)
+        fail_msg: "Duplicate 'ci_peer_ip' across ci_deploy_sites — each site+environment needs its own WireGuard peer IP"
+      tags: always
+
+    # ci_deploy does not install Docker, create the Traefik network, or set up WireGuard — it
+    # only extends what bootstrap.yml already provisioned. Catch a VPS where that never
+    # happened here, with a clear message, instead of failing deep inside some later task.
+    - name: Check that bootstrap prerequisites are already in place
+      block:
+        - name: Docker is installed
+          ansible.builtin.command: docker --version
+          changed_when: false
+
+        - name: The Traefik Docker network exists
+          ansible.builtin.command: "docker network inspect {{ traefik_network }}"
+          changed_when: false
+
+        - name: The WireGuard interface is up
+          ansible.builtin.command: "wg show {{ wireguard_interface }}"
+          changed_when: false
+      rescue:
+        - name: Fail with next steps
+          ansible.builtin.fail:
+            msg: >-
+              Missing prerequisite (Docker, the '{{ traefik_network }}' Docker network, or the
+              WireGuard interface). Run playbooks/bootstrap.yml on this VPS first, then re-run
+              playbooks/ci_deploy.yml.
+      tags: always
+  roles:
+    - role: hardening
+      tags: hardening
+    - role: ci_deploy
+      tags: ci_deploy
+    - role: unbound
+      tags: unbound
+
+- name: CI/CD summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/ci_deploy.yml
+  tasks:
+    - name: Build the sites/environments summary lines
+      ansible.builtin.set_fact:
+        _ci_deploy_summary_lines: "{{ _ci_deploy_summary_lines | default([]) + ['    • ' + item.0.name + ' / ' + item.1.name] }}"
+      loop: "{{ ci_deploy_sites | subelements('envs') }}"
+      loop_control:
+        label: "{{ item.0.name }}/{{ item.1.name }}"
+      run_once: true
+
+    - name: CI/CD summary
+      ansible.builtin.debug:
+        msg: "{{ [
+          '──────────────────────────────────────────────────',
+          ' CI_DEPLOY — Configuration applied',
+          '──────────────────────────────────────────────────',
+          '',
+          '  Add the matching peers to vars/wireguard.yml and run playbooks/wireguard.yml',
+          '  if not already done (see examples/wireguard.yml).',
+          '',
+          '  Sites and environments:',
+        ] + _ci_deploy_summary_lines + [
+          '',
+          '  Push GitHub secrets/variables: ... --tags github (requires gh auth login)',
+          '  Validation tests: see docs/playbooks.md#ci_deployyml',
+          '──────────────────────────────────────────────────',
+        ] }}"
+      run_once: true

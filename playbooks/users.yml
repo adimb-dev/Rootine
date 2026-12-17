@@ -1,0 +1,41 @@
+---
+# User management — create, delete, update SSH keys.
+# Edit vars/users.yml then run this playbook.
+- name: Manage users
+  hosts: all
+  vars_files:
+    - ../vars/users.yml
+  roles:
+    - role: users
+      tags: users
+
+- name: Users summary
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../vars/users.yml
+  tasks:
+    - name: Collect deploy key paths
+      ansible.builtin.set_fact:
+        _deploy_key_lines: >-
+          {{ _deploy_key_lines | default([]) + [
+            '  • ' + item.name + ': ~/.ssh/' + (item.ssh_key_name | default(item.name + '@' + domain)) + '.pub'
+          ] }}
+      loop: "{{ users | default([]) | selectattr('generate_ssh_key', 'defined') | selectattr('generate_ssh_key') | list }}"
+      run_once: true
+
+    - name: Users summary
+      ansible.builtin.debug:
+        msg: "{{ [
+          '──────────────────────────────────────────────────',
+          ' USERS — Configuration applied',
+          '──────────────────────────────────────────────────',
+          '',
+          '  Managed users:',
+        ] + (users | default([]) | map(attribute='name') | map('regex_replace', '^', '    • ') | list) + [
+          '',
+          '  Generated SSH keys (share public key where needed):',
+        ] + (_deploy_key_lines | default(['    (none)'])) + [
+          '──────────────────────────────────────────────────',
+        ] }}"
+      run_once: true

@@ -1,0 +1,48 @@
+---
+# Keys live in a file owned by root: even with a shell, the deploy account could not touch its own
+# key. The file is rewritten whole on every run, so a rotated-out key disappears on its own.
+
+- name: Create root-owned authorized_keys directory
+  ansible.builtin.file:
+    path: /etc/ssh/authorized_keys
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy CI key — source IP pinned, command forced, everything else cut off
+  ansible.builtin.copy:
+    dest: "/etc/ssh/authorized_keys/{{ item.1.user }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: >
+      from="{{ item.1.ci_peer_ip }}",command="sudo {{ ci_deploy_deploy_dir }}/deploy-{{ item.0.name }}.sh {{ item.1.name }}
+      \"$SSH_ORIGINAL_COMMAND\"",restrict {{ item.1.ssh_pubkey }}
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }} -> {{ item.1.user }}"
+
+- name: Harden sshd for the deploy accounts
+  block:
+    - name: Deploy sshd Match User drop-in
+      ansible.builtin.template:
+        src: sshd-ci-deploy.conf.j2
+        dest: /etc/ssh/sshd_config.d/60-ci-deploy.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd
+
+    - name: Validate the full sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+  rescue:
+    - name: Invalid configuration — remove the drop-in
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/60-ci-deploy.conf
+        state: absent
+
+    - name: Fail — sshd -t rejected the config, nothing was reloaded
+      ansible.builtin.fail:
+        msg: "sshd -t failed, the ci_deploy sshd drop-in was reverted"

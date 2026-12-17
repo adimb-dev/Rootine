@@ -1,0 +1,26 @@
+global:
+  resolve_timeout: 5m
+{% if monitoring_alert_smtp_host %}
+  smtp_smarthost: '{{ monitoring_alert_smtp_host }}:{{ monitoring_alert_smtp_port }}'
+  smtp_from: '{{ monitoring_alert_email_from }}'
+  smtp_auth_username: '{{ monitoring_alert_smtp_user }}'
+  smtp_auth_password: '{{ monitoring_alert_smtp_password }}'
+  smtp_require_tls: true
+{% endif %}
+
+route:
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 1m
+  repeat_interval: 4h
+  receiver: default
+
+receivers:
+  - name: default
+{% if monitoring_alert_email_to %}
+    email_configs:
+      - to: '{{ monitoring_alert_email_to }}'
+        send_resolved: true
+        headers:
+          Subject: '[{{ "{{" }} .CommonLabels.host {{ "}}" }}] {{ "{{" }} .Status | toUpper {{ "}}" }} - {{ "{{" }} .CommonLabels.alertname {{ "}}" }} | {{ hostname }} - {{ domain }}'
+{% endif %}

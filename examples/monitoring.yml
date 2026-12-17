@@ -1,0 +1,33 @@
+---
+# Monitoring stack configuration
+
+# Grafana admin credentials — encrypt the password in vault
+monitoring_grafana_admin_user: admin
+monitoring_grafana_admin_password: "{{ vault_grafana_admin_password }}"
+
+# Access control
+# true  → accessible only via VPN (grafana.private.example.com)
+# false → accessible publicly (grafana.example.com)
+monitoring_private: true
+
+# Subdomains (only relevant if monitoring_private: false)
+monitoring_grafana_subdomain: grafana
+
+# Data retention
+monitoring_prometheus_retention: 30d
+monitoring_loki_retention: 720h   # 30 days
+
+# Alert thresholds
+monitoring_alert_cpu_threshold: 80
+monitoring_alert_memory_threshold: 85
+monitoring_alert_disk_threshold: 85
+monitoring_alert_error_rate_threshold: 5
+
+# Email notifications — leave empty to disable (alerts still visible in Grafana)
+# monitoring_alert_smtp_host: smtp.example.com
+# monitoring_alert_smtp_port: "587"
+# monitoring_alert_smtp_user: alerts@example.com
+# monitoring_alert_smtp_password: "{{ vault_monitoring_smtp_password }}"
+# monitoring_alert_email_from: alerts@example.com
+# monitoring_alert_email_to: admin@example.com
+

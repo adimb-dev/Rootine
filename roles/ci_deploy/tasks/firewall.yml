@@ -1,0 +1,39 @@
+---
+# Order matters: the "allow port 22" rule must land before "deny everything", and both before the
+# broader wireguard_subnet/admin rules from roles/hardening — hence inserted at the top, deny
+# first so the final top-to-bottom order (after both tasks run) is allow-22, then deny-all.
+# Run this after roles/hardening in the same play so hardening's reset doesn't wipe these rules.
+
+- name: CI peers — deny everything inbound (inserted first)
+  community.general.ufw:
+    rule: deny
+    interface_in: "{{ wireguard_interface }}"
+    from_ip: "{{ item.1.ci_peer_ip }}"
+    insert: 1
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+
+- name: CI peers — except SSH to the VPS (inserted ahead of the deny)
+  community.general.ufw:
+    rule: allow
+    interface_in: "{{ wireguard_interface }}"
+    from_ip: "{{ item.1.ci_peer_ip }}"
+    to_ip: "{{ ci_deploy_vps_vpn_ip }}"
+    to_port: "{{ ssh_port | string }}"
+    proto: tcp
+    insert: 1
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+
+- name: CI peers — no transit to other VPN peers
+  community.general.ufw:
+    rule: deny
+    route: true
+    interface_in: "{{ wireguard_interface }}"
+    from_ip: "{{ item.1.ci_peer_ip }}"
+    insert: 1
+  loop: "{{ ci_deploy_sites | subelements('envs') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"

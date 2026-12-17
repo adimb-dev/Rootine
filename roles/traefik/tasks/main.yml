@@ -1,0 +1,101 @@
+---
+- name: Create Traefik directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ traefik_dir }}/config"
+    - "{{ traefik_dir }}/acme"
+
+- name: Create acme.json with strict permissions
+  ansible.builtin.file:
+    path: "{{ traefik_dir }}/acme/acme.json"
+    state: touch
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Deploy static config
+  ansible.builtin.template:
+    src: traefik.yml.j2
+    dest: "{{ traefik_dir }}/config/traefik.yml"
+    mode: "0644"
+  notify: restart traefik
+
+- name: Check CrowdSec Traefik bouncer API key exists
+  ansible.builtin.stat:
+    path: "{{ crowdsec_traefik_bouncer_key_path }}"
+  register: traefik_crowdsec_bouncer_key_stat
+
+- name: Assert CrowdSec has provided the Traefik bouncer API key
+  ansible.builtin.assert:
+    that: traefik_crowdsec_bouncer_key_stat.stat.exists
+    fail_msg: >-
+      {{ crowdsec_traefik_bouncer_key_path }} not found — run the crowdsec role/playbook before
+      traefik (see docs/playbooks.md#bootstrapyml): it writes the key traefik's dynamic config
+      depends on.
+
+- name: Read CrowdSec Traefik bouncer API key
+  ansible.builtin.slurp:
+    src: "{{ crowdsec_traefik_bouncer_key_path }}"
+  register: traefik_crowdsec_bouncer_key_raw
+
+- name: Deploy dynamic config
+  ansible.builtin.template:
+    src: dynamic.yml.j2
+    dest: "{{ traefik_dir }}/config/dynamic.yml"
+    mode: "0600"
+  vars:
+    crowdsec_bouncer_api_key: "{{ traefik_crowdsec_bouncer_key_raw.content | b64decode | trim }}"
+  notify: restart traefik
+
+- name: Create reverse-proxy network
+  community.docker.docker_network:
+    name: "{{ traefik_network }}"
+    state: present
+
+- name: Deploy error-pages container
+  community.docker.docker_container:
+    name: error-pages
+    image: "ghcr.io/tarampampam/error-pages:{{ traefik_error_pages_version }}"
+    state: started
+    restart_policy: unless-stopped
+    security_opts:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - name: "{{ traefik_network }}"
+    env:
+      TEMPLATE_NAME: "{{ traefik_error_pages_theme }}"
+      SHOW_DETAILS: "false"
+    labels:
+      traefik.enable: "false"
+
+- name: Deploy Traefik container
+  community.docker.docker_container:
+    name: traefik
+    image: "traefik:{{ traefik_version }}"
+    state: started
+    restart_policy: unless-stopped
+    security_opts:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    capabilities:
+      - NET_BIND_SERVICE
+    env: "{{ {'DOCKER_API_VERSION': '1.41'} | combine(traefik_dns_provider_env | default({})) }}"
+    networks:
+      - name: "{{ traefik_network }}"
+      - name: monitoring
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "{{ traefik_dir }}/config/traefik.yml:/traefik.yml:ro"
+      - "{{ traefik_dir }}/config/dynamic.yml:/config/dynamic.yml:ro"
+      - "{{ traefik_dir }}/acme/acme.json:/acme/acme.json"
+    labels:
+      traefik.enable: "false"

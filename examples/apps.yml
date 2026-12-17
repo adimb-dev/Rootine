@@ -1,0 +1,101 @@
+---
+# List of Docker apps to deploy
+#
+# environment:      Free-form name (intg, demo, shared, prod, staging...)
+#                   Drives the Docker network (net_<env>) and directory (/opt/services/<env>/<name>/)
+#
+# Image source (one of):
+#   image:          Pull a pre-built image from a registry (Docker Hub, GHCR, etc.)
+#   git_repo:       Clone a git repository and build the image on the server.
+#                   image: is optional — defaults to <name>:latest if omitted.
+#                   git_branch: branch to clone (default: main)
+#                   dockerfile_path: path to Dockerfile within the repo (default: .)
+#                   dockerfile_name: filename of the Dockerfile (default: Dockerfile)
+#                                    use if named "dockerfile" (lowercase) or "Dockerfile.prod"
+#                   For private repos, add the server SSH public key as a GitHub deploy key.
+#
+# Routing (one of):
+#   subdomain_prefix: true  → <name>.<env>.<domain>   (default)
+#                     false → <name>.<domain>
+#   domain_override:        → any arbitrary domain (e.g. bare root domain)
+#   private: true           → <name>.<env>.private.<domain>  (VPN-only, resolved via Unbound)
+
+apps:
+  - name: app1
+    image: myrepo/app1:latest
+    environment: intg
+    port: 3000                   # Internal container port exposed to Traefik
+    subdomain_prefix: true       # → app1.intg.example.com
+    state: started
+    restart_policy: unless-stopped
+    alert: critical              # Container supervision: false (off), warning, true/critical
+    ports: []                    # Leave empty for apps behind Traefik — Docker bypasses UFW when ports are exposed
+    volumes:
+      - /opt/services/intg/app1/data:/data
+    env:
+      APP_ENV: intg
+      APP_SECRET: "changeme"
+
+  - name: app2
+    image: myrepo/app2:latest
+    environment: demo
+    port: 8080
+    subdomain_prefix: true       # → app2.demo.example.com
+    state: started
+    restart_policy: unless-stopped
+    ports: []
+    volumes: []
+    env:
+      APP_ENV: demo
+
+  - name: app3
+    image: myrepo/app3:latest
+    environment: shared
+    port: 8080
+    subdomain_prefix: true       # → app3.shared.example.com
+    state: started
+    restart_policy: unless-stopped
+    ports: []
+    volumes: []
+    env: {}
+
+  - name: app4
+    image: myrepo/app4:latest
+    environment: prod
+    port: 8080
+    subdomain_prefix: false      # → app4.example.com
+    state: started
+    restart_policy: unless-stopped
+    ports: []
+    volumes:
+      - /opt/services/prod/app4/data:/data
+    env:
+      APP_ENV: production
+
+  - name: portfolio
+    image: myrepo/portfolio:latest
+    environment: prod
+    port: 80
+    domain_override: "example.com"  # → example.com (bare domain, no subdomain)
+    state: started
+    restart_policy: unless-stopped
+    ports: []
+    volumes: []
+    env: {}
+
+  # Build from git repository — no registry needed
+  - name: myservice
+    git_repo: git@github.com:user/myservice.git
+    git_branch: main
+    # image: myservice:latest       # optional — defaults to myservice:latest
+    # dockerfile_path: docker/      # optional — path to Dockerfile within the repo
+    # dockerfile_name: dockerfile   # optional — if not named "Dockerfile" (case-sensitive)
+    environment: prod
+    port: 3000
+    subdomain_prefix: false         # → myservice.example.com
+    state: started
+    restart_policy: unless-stopped
+    volumes:
+      - /opt/services/prod/myservice/data:/data
+    env:
+      APP_ENV: production

@@ -1,0 +1,59 @@
+# Managed by Ansible — the running image is pinned by .env, written by deploy.sh, not by Ansible.
+name: ci-deploy-{{ site.name }}-{{ env.name }}
+
+services:
+  app:
+    container_name: ci-deploy-{{ site.name }}-{{ env.name }}-app
+    image: ${IMAGE:?IMAGE missing — deploy from the CI first}
+    restart: unless-stopped
+    env_file: app.env
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - media:/app/media
+    networks:
+      - {{ traefik_network }}
+      - internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: {{ traefik_network }}
+      traefik.http.routers.ci-deploy-{{ site.name }}-{{ env.name }}.rule: "Host(`{{ env.host }}`)"
+      traefik.http.routers.ci-deploy-{{ site.name }}-{{ env.name }}.entrypoints: websecure
+      traefik.http.routers.ci-deploy-{{ site.name }}-{{ env.name }}.tls: "true"
+      traefik.http.services.ci-deploy-{{ site.name }}-{{ env.name }}.loadbalancer.server.port: "3000"
+{% if traefik_acme_enabled %}
+      traefik.http.routers.ci-deploy-{{ site.name }}-{{ env.name }}.tls.certresolver: letsencrypt
+{% endif %}
+{% if env.private | default(false) %}
+      traefik.http.routers.ci-deploy-{{ site.name }}-{{ env.name }}.middlewares: private-only@file
+{% endif %}
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: app.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  media: {}
+  pgdata: {}
+
+networks:
+  {{ traefik_network }}:
+    external: true
+  internal:
+    internal: true

@@ -1,0 +1,8 @@
+{
+  "log-driver": "{{ docker_log_driver }}",
+  "log-opts": {
+    "max-size": "{{ docker_log_opts['max-size'] }}",
+    "max-file": "{{ docker_log_opts['max-file'] }}"
+  },
+  "userland-proxy": false
+}

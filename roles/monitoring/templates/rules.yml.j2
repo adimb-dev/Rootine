@@ -1,0 +1,119 @@
+groups:
+  - name: infrastructure
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ "{{" }} $labels.job {{ "}}" }} is down on {{ hostname }} - {{ domain }}"
+          description: "Job {{ "{{" }} $labels.job {{ "}}" }} has been down for more than 1 minute."
+
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > {{ monitoring_alert_cpu_threshold }}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage on {{ hostname }} - {{ domain }}"
+          description: "CPU usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% (threshold: {{ monitoring_alert_cpu_threshold }}%)."
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > {{ monitoring_alert_memory_threshold }}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage on {{ hostname }} - {{ domain }}"
+          description: "Memory usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% (threshold: {{ monitoring_alert_memory_threshold }}%)."
+
+      - alert: HighDiskUsage
+        expr: (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"})) * 100 > {{ monitoring_alert_disk_threshold }}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High disk usage on {{ hostname }} - {{ domain }}"
+          description: "Disk usage on {{ "{{" }} $labels.mountpoint {{ "}}" }} is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% (threshold: {{ monitoring_alert_disk_threshold }}%)."
+
+      - alert: SSLCertExpiringSoon
+        expr: (traefik_tls_certs_not_after - time()) / 86400 < 14
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSL certificate expiring soon on {{ hostname }} - {{ domain }}"
+          description: "Certificate expires in {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} days."
+
+      - alert: SSLCertExpiryCritical
+        expr: (traefik_tls_certs_not_after - time()) / 86400 < 3
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "SSL certificate expiring in less than 3 days on {{ hostname }} - {{ domain }}"
+          description: "Certificate expires in {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} days."
+
+  - name: docker
+    rules:
+{% for container in monitoring_supervised_containers %}
+      - alert: ContainerDown
+        expr: absent(container_last_seen{name="{{ container.name }}"})
+        for: 1m
+        labels:
+          severity: {{ container.severity }}
+          container: "{{ container.name }}"
+        annotations:
+          summary: "Container {{ container.name }} is down on {{ hostname }} - {{ domain }}"
+          description: "Container {{ container.name }} has not been seen for more than 1 minute."
+{% endfor %}
+{% for app in apps | selectattr('alert', 'defined') | selectattr('alert') | list %}
+      - alert: ContainerDown
+        expr: absent(container_last_seen{name="{{ app.name }}"})
+        for: 1m
+        labels:
+          severity: {{ 'warning' if app.alert == 'warning' else 'critical' }}
+          container: "{{ app.name }}"
+        annotations:
+          summary: "Container {{ app.name }} is down on {{ hostname }} - {{ domain }}"
+          description: "Container {{ app.name }} has not been seen for more than 1 minute."
+{% endfor %}
+{% for site, env in ci_deploy_sites | default([]) | subelements('envs') | selectattr('1.alert', 'defined') | selectattr('1.alert') %}
+      - alert: ContainerDown
+        expr: absent(container_last_seen{name="ci-deploy-{{ site.name }}-{{ env.name }}-app"})
+        for: 1m
+        labels:
+          severity: {{ 'warning' if env.alert == 'warning' else 'critical' }}
+          container: "ci-deploy-{{ site.name }}-{{ env.name }}-app"
+        annotations:
+          summary: "Container ci-deploy-{{ site.name }}-{{ env.name }}-app is down on {{ hostname }} - {{ domain }}"
+          description: "Container ci-deploy-{{ site.name }}-{{ env.name }}-app has not been seen for more than 1 minute."
+{% endfor %}
+
+  - name: network
+    rules:
+      - alert: HighNetworkErrors
+        expr: rate(node_network_receive_errs_total{device!~"lo|veth.+|br-.+|docker.+"}[5m]) + rate(node_network_transmit_errs_total{device!~"lo|veth.+|br-.+|docker.+"}[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High network errors on {{ hostname }} - {{ domain }}"
+          description: "Interface {{ "{{" }} $labels.device {{ "}}" }} has {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} errors/s."
+
+  - name: traefik
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          rate(traefik_service_requests_total{code=~"5.."}[5m])
+          /
+          rate(traefik_service_requests_total[5m]) * 100
+          > {{ monitoring_alert_error_rate_threshold }}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx rate on {{ "{{" }} $labels.service {{ "}}" }}"
+          description: "Error rate is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% (threshold: {{ monitoring_alert_error_rate_threshold }}%)."
+

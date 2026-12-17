@@ -1,0 +1,53 @@
+---
+- name: Stop and disable system Unbound if present
+  ansible.builtin.systemd:
+    name: unbound
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Remove system Unbound package
+  ansible.builtin.apt:
+    name: unbound
+    state: absent
+
+- name: Create Unbound directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+  loop:
+    - "{{ unbound_dir }}"
+    - "{{ unbound_dir }}/build"
+
+- name: Copy Dockerfile
+  ansible.builtin.copy:
+    src: Dockerfile
+    dest: "{{ unbound_dir }}/build/Dockerfile"
+    mode: "0644"
+  register: unbound_dockerfile
+
+- name: Deploy Unbound config
+  ansible.builtin.template:
+    src: unbound.conf.j2
+    dest: "{{ unbound_dir }}/unbound.conf"
+    mode: "0644"
+    owner: root
+    group: root
+  notify: Restart unbound
+
+- name: Deploy Docker Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ unbound_dir }}/docker-compose.yml"
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Deploy Unbound stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ unbound_dir }}"
+    build: "{{ 'always' if unbound_dockerfile.changed else 'policy' }}"
+    state: present

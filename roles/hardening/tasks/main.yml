@@ -1,0 +1,143 @@
+---
+- name: Assert SSH access groups are configured
+  ansible.builtin.assert:
+    that:
+      - ssh_users_group is defined and ssh_users_group | length > 0
+      - ci_deploy_ssh_group is defined and ci_deploy_ssh_group | length > 0
+    fail_msg: >-
+      ssh_users_group / ci_deploy_ssh_group must be defined in
+      inventory/group_vars/all/vars.yml (see examples/group_vars/all/vars.yml) — both are
+      required by sshd_config's AllowGroups.
+
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+# No "ufw reset" here: every rule below is idempotent (re-adding an existing rule is a no-op),
+# and a reset would wipe the per-CI-peer rules roles/ci_deploy/tasks/firewall.yml inserts —
+# which this role has no knowledge of and would never restore. Removing a port from
+# ufw_allowed_ports therefore leaves its old "allow" rule in place; deny it explicitly if needed.
+- name: Set UFW default policies
+  community.general.ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - { direction: incoming, policy: deny }
+    - { direction: outgoing, policy: allow }
+
+- name: Allow WireGuard port
+  community.general.ufw:
+    rule: allow
+    port: "{{ wireguard_port | string }}"
+    proto: udp
+
+- name: Allow SSH port from WireGuard admin subnet only
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    src: "{{ wireguard_admin_subnet }}"
+
+- name: Allow DNS from WireGuard subnet
+  community.general.ufw:
+    rule: allow
+    port: "53"
+    proto: any
+    src: "{{ wireguard_subnet }}"
+
+- name: Allow required ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item | string }}"
+    proto: tcp
+  loop: "{{ ufw_allowed_ports }}"
+
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled
+
+- name: Apply kernel hardening sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    state: present
+    sysctl_file: /etc/sysctl.d/99-hardening.conf
+    reload: true
+  loop:
+    - { name: net.ipv4.conf.all.rp_filter,              value: "1" }
+    - { name: net.ipv4.conf.default.rp_filter,          value: "1" }
+    - { name: net.ipv4.tcp_syncookies,                  value: "1" }
+    - { name: net.ipv4.conf.all.accept_redirects,       value: "0" }
+    - { name: net.ipv4.conf.default.accept_redirects,   value: "0" }
+    - { name: net.ipv6.conf.all.accept_redirects,       value: "0" }
+    - { name: net.ipv4.conf.all.send_redirects,         value: "0" }
+    - { name: net.ipv4.icmp_echo_ignore_broadcasts,     value: "1" }
+    - { name: kernel.dmesg_restrict,                    value: "1" }
+    - { name: kernel.kptr_restrict,                     value: "2" }
+
+# Static groups referenced by sshd_config's AllowGroups — membership (not this list) is what
+# changes when roles/users or roles/ci_deploy add/remove accounts, so sshd_config never needs
+# retemplating for that. roles/users and roles/ci_deploy also ensure these exist, so creating
+# accounts never depends on hardening having run first either.
+- name: Ensure the SSH access groups exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - "{{ ssh_users_group }}"
+    - "{{ ci_deploy_ssh_group }}"
+
+- name: Deploy sshd_config
+  ansible.builtin.template:
+    src: sshd_config.j2
+    dest: /etc/ssh/sshd_config
+    owner: root
+    group: root
+    mode: "0600"
+    validate: "sshd -t -f %s"
+  notify: Restart ssh.socket
+
+- name: Create ssh.socket override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/ssh.socket.d
+    state: directory
+    mode: "0755"
+
+- name: Override ssh.socket port
+  ansible.builtin.template:
+    src: ssh_socket_override.j2
+    dest: /etc/systemd/system/ssh.socket.d/override.conf
+    mode: "0644"
+  notify: Restart ssh.socket
+
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+  when: unattended_upgrades_enabled
+
+- name: Enable periodic apt updates and unattended upgrades
+  ansible.builtin.template:
+    src: 20auto-upgrades.j2
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+  when: unattended_upgrades_enabled
+
+- name: Configure automatic security updates
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+  when: unattended_upgrades_enabled
+
+- name: Enable the unattended-upgrades service
+  ansible.builtin.systemd:
+    name: unattended-upgrades
+    enabled: true
+    state: started
+  when: unattended_upgrades_enabled

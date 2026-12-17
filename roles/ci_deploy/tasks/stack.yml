@@ -1,0 +1,50 @@
+---
+- name: "{{ target.0.name }}/{{ target.1.name }} — stack directory"
+  ansible.builtin.file:
+    path: "{{ ci_deploy_root }}/{{ target.0.name }}/{{ target.1.name }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: "{{ target.0.name }}/{{ target.1.name }} — compose.yml"
+  # Falls back to the generic app+db template; drop a compose.yml.j2 in
+  # vars/ci_deploy/<site name>/ for a site whose stack differs. Kept out of roles/ on purpose:
+  # vars/ is gitignored like vars/ci_deploy.yml, so a site-specific stack never ends up committed
+  # to this public repo's generic role code.
+  ansible.builtin.template:
+    src: "{{ lookup('first_found', [playbook_dir + '/../vars/ci_deploy/' + target.0.name + '/compose.yml.j2', role_path + '/templates/compose.yml.j2'], errors='ignore') }}"
+    dest: "{{ ci_deploy_root }}/{{ target.0.name }}/{{ target.1.name }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    site: "{{ target.0 }}"
+    env: "{{ target.1 }}"
+  register: _ci_deploy_compose
+
+- name: "{{ target.0.name }}/{{ target.1.name }} — application secrets"
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: "{{ ci_deploy_root }}/{{ target.0.name }}/{{ target.1.name }}/app.env"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    site: "{{ target.0 }}"
+    env: "{{ target.1 }}"
+  no_log: true
+  register: _ci_deploy_app_env
+
+- name: "{{ target.0.name }}/{{ target.1.name }} — has an image already been deployed?"
+  ansible.builtin.stat:
+    path: "{{ ci_deploy_root }}/{{ target.0.name }}/{{ target.1.name }}/.env"
+  register: _ci_deploy_env_file
+
+- name: "{{ target.0.name }}/{{ target.1.name }} — apply the new configuration"
+  community.docker.docker_compose_v2:
+    project_src: "{{ ci_deploy_root }}/{{ target.0.name }}/{{ target.1.name }}"
+    state: present
+  when: >-
+    _ci_deploy_env_file.stat.exists and
+    (_ci_deploy_compose.changed or _ci_deploy_app_env.changed)
